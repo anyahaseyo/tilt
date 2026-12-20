@@ -1,0 +1,21 @@
+[project]
+name = "tilt-server"
+version = "0.1.0"
+description = "Tilt poker server: rooms, game engine and human-like bots"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.168.3",
+    "pokerkit>=0.7.8",
+    "treys>=0.1.8",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.18.1",
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
