@@ -27,7 +27,7 @@ def check_all_views(game, holes, shown):
     for seat in (*game.seats, None):  # every seat plus a spectator
         view = game.view_for_seat(seat)
         assert not leaked_cards(view, holes, shown), f"seat {seat} sees hidden cards"
-        if seat in holes and game.hand_in_progress:
+        if seat in holes:  # during the hand and, once it is over, until the next deal
             assert view.my_hole_cards == holes[seat]
         else:
             assert view.my_hole_cards == ()

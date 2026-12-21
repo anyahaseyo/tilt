@@ -34,6 +34,7 @@ def test_three_way_all_in_side_pots():
     # Main 3x100 -> seat 0; side 2x200 -> seat 1; seat 2's uncalled 200 comes back.
     assert {s: game.seats[s].stack for s in game.seats} == {0: 300, 1: 400, 2: 200}
     assert game.last_result.net == {0: 200, 1: 100, 2: -300}
+    assert [(p.amount, p.winners) for p in game.last_result.pots] == [(300, {0: 300}), (400, {1: 400})]
     assert game.total_chips() == 900
 
 
@@ -62,6 +63,7 @@ def test_split_pot():
     game.act(2, Action.call())
     assert {s: game.seats[s].stack for s in game.seats} == {0: 300, 1: 300, 2: 0}
     assert game.last_result.won == {0: 300, 1: 300}
+    assert [(p.amount, p.winners) for p in game.last_result.pots] == [(600, {0: 300, 1: 300})]
 
 
 def test_odd_chip_split_conserves_chips():
@@ -81,6 +83,7 @@ def test_everyone_folds_to_big_blind():
     game.act(1, Action.fold())
     assert not game.hand_in_progress
     assert game.last_result.net == {0: 0, 1: -10, 2: 10}
+    assert game.last_result.won == {2: 10} and game.last_result.returned == {2: 20}
     assert game.last_result.shown_cards == {}
 
 
@@ -226,3 +229,21 @@ def test_needs_two_players_with_chips():
     game = make_game({0: 1000, 1: 0})
     with pytest.raises(ValueError):
         game.start_hand()
+
+
+def test_finished_hand_stays_visible_until_next_deal():
+    game = make_game({0: 1000, 1: 1000, 2: 1000})
+    game.start_hand(RiggedDeck({0: "2c7d", 1: "AsKd", 2: "QhQc"}, BOARD))
+    game.act(0, Action.fold())
+    play_to_end(game)
+    view = game.view_for_seat(0)
+    assert view.street == "complete" and view.to_act is None and view.legal_actions == ()
+    assert view.board == ("3h", "8c", "9d", "Jc", "4s")
+    assert view.my_hole_cards == ("2c", "7d")
+    assert {p.seat: p.status for p in view.players} == {0: "folded", 1: "active", 2: "active"}
+    assert view.shown_cards_at_showdown == game.last_result.shown_cards
+    assert 2 in view.shown_cards_at_showdown  # queens win and are shown
+    game.rebuy(0, 500)
+    assert game.view_for_seat(0).my_stack == 1500 == game.view_for_seat(1).player(0).stack
+    game.start_hand()
+    assert game.view_for_seat(0).street == "preflop"

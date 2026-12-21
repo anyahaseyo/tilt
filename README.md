@@ -20,7 +20,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173. It should say "Server: ok".
+Open http://localhost:5173, enter a name, pick how many bots and sit down. Bots take 1–4 s to act.
 
 ## Play in the terminal
 
@@ -41,7 +41,7 @@ cd web && npm run lint && npm run build
 
 - [x] Phase 0: scaffold, CI, pokerkit side-pot spike
 - [x] Phase 1: engine + terminal play vs bots
-- [ ] Phase 2: local web table
+- [x] Phase 2: local web table
 - [ ] Phase 3: multiplayer + host controls
 - [ ] Phase 4: emotion + real profiles
 - [ ] Phase 5: customisation breadth

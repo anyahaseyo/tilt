@@ -76,7 +76,7 @@ class PlayerView:
 @dataclass(frozen=True)
 class SeatView:
     hand_id: int
-    street: str  # "preflop", "flop", "turn", "river", "complete", or "waiting" between hands
+    street: str  # "preflop", "flop", "turn", "river", "complete" (until the next deal), or "waiting" (before the first hand)
     board: tuple[str, ...]
     pot: int  # everything in the middle, including this street's bets
     side_pots: tuple[int, ...]  # collected pots after the main pot
@@ -103,9 +103,20 @@ class SeatView:
 
 
 @dataclass(frozen=True)
+class PotResult:
+    amount: int
+    winners: dict[int, int]  # seat -> share of this pot
+
+
+@dataclass(frozen=True)
 class HandResult:
     hand_id: int
     board: tuple[str, ...]
-    won: dict[int, int]  # seat -> chips pulled from the pot
+    pots: tuple[PotResult, ...]  # main pot first, then side pots
+    won: dict[int, int]  # seat -> chips won from the pots
+    returned: dict[int, int]  # seat -> uncalled bet given back
     net: dict[int, int]  # seat -> stack change over the hand
     shown_cards: dict[int, tuple[str, ...]]
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)

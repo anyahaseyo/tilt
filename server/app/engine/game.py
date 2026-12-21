@@ -8,7 +8,7 @@ import random
 from dataclasses import dataclass
 
 from pokerkit import Automation, Mode, NoLimitTexasHoldem, State
-from pokerkit.state import ChipsPulling, HoleCardsShowingOrMucking
+from pokerkit.state import ChipsPulling, ChipsPushing, HoleCardsShowingOrMucking
 
 from .cards import Deck
 from .settings import RoomSettings
@@ -19,6 +19,7 @@ from .types import (
     IllegalAction,
     LoggedAction,
     PlayerView,
+    PotResult,
     SeatView,
 )
 
@@ -66,6 +67,7 @@ class Game:
         self.button: int | None = None
         self.hand_count = 0
         self._hand: _Hand | None = None
+        self._last_hand: _Hand | None = None  # shown as "complete" until the next deal
         self.last_result: HandResult | None = None
 
     # ---- table management (between hands) ----
@@ -206,16 +208,26 @@ class Game:
     # ---- views ----
 
     def view_for_seat(self, seat: int | None) -> SeatView:
-        """Everything `seat` may know, and nothing more. seat=None is a spectator."""
-        hand = self._hand
+        """Everything `seat` may know, and nothing more. seat=None is a spectator.
+
+        Between hands this shows the last hand as "complete" (board, shown cards,
+        the seat's own cards) with current table stacks, until the next deal.
+        """
+        hand = self._hand or self._last_hand
         if hand is None:
             return self._idle_view(seat)
+        complete = self._hand is None
         state = hand.state
         index = {s: i for i, s in enumerate(hand.order)}
+        # pokerkit marks mucked losers as folded too, so after the hand use our log.
+        folded = {a.seat for a in hand.log if a.kind is ActionKind.FOLD}
 
         players = []
         for s, ts in sorted(self.seats.items()):
-            if s in index:
+            if s in index and complete:
+                stack, bet = ts.stack, 0
+                status = "folded" if s in folded else "active"
+            elif s in index:
                 i = index[s]
                 stack, bet = state.stacks[i], state.bets[i]
                 if not state.statuses[i]:
@@ -234,7 +246,7 @@ class Game:
         mine = seat in index
         return SeatView(
             hand_id=hand.hand_id,
-            street=STREETS[state.street_index] if state.street_index is not None else "complete",
+            street="complete" if complete else STREETS[state.street_index],
             board=self._board(state),
             pot=state.total_pot_amount,
             side_pots=tuple(pots[1:]),
@@ -242,8 +254,12 @@ class Game:
             small_blind=hand.small_blind,
             big_blind=hand.big_blind,
             my_seat=seat,
-            my_hole_cards=hand.holes[seat] if mine else (),
-            my_stack=state.stacks[index[seat]] if mine else (self.seats[seat].stack if seat in self.seats else 0),
+            my_hole_cards=hand.holes[seat] if mine and seat in self.seats else (),
+            my_stack=(
+                state.stacks[index[seat]]
+                if mine and not complete
+                else (self.seats[seat].stack if seat in self.seats else 0)
+            ),
             players=tuple(players),
             to_act=self.to_act,
             legal_actions=legal.kinds,
@@ -315,10 +331,19 @@ class Game:
         assert hand is not None
         state = hand.state
         won: dict[int, int] = {}
+        pulled: dict[int, int] = {}
+        pots = []
         for op in state.operations:
-            if isinstance(op, ChipsPulling):
+            if isinstance(op, ChipsPushing):
+                winners = {hand.order[i]: a for i, a in enumerate(op.amounts) if a}
+                pots.append(PotResult(sum(op.amounts), winners))
+                for seat, amount in winners.items():
+                    won[seat] = won.get(seat, 0) + amount
+            elif isinstance(op, ChipsPulling):
                 seat = hand.order[op.player_index]
-                won[seat] = won.get(seat, 0) + op.amount
+                pulled[seat] = pulled.get(seat, 0) + op.amount
+        # pokerkit hands back uncalled bets with the winnings; split them out.
+        returned = {s: pulled[s] - won.get(s, 0) for s in pulled if pulled[s] > won.get(s, 0)}
         net = {}
         for i, seat in enumerate(hand.order):
             self.seats[seat].stack = state.stacks[i]
@@ -326,10 +351,13 @@ class Game:
         self.last_result = HandResult(
             hand_id=hand.hand_id,
             board=self._board(state),
+            pots=tuple(pots),
             won=won,
+            returned=returned,
             net=net,
             shown_cards=self._shown_cards(hand),
         )
+        self._last_hand = hand
         self._hand = None
 
     @staticmethod
@@ -341,15 +369,15 @@ class Game:
         return shown
 
     def _idle_view(self, seat: int | None) -> SeatView:
+        """Before the first hand."""
         players = tuple(
             PlayerView(s, ts.name, ts.stack, 0, "out", self._bot_flag(ts))
             for s, ts in sorted(self.seats.items())
         )
-        result = self.last_result
         return SeatView(
-            hand_id=self.hand_count,
+            hand_id=0,
             street="waiting",
-            board=result.board if result else (),
+            board=(),
             pot=0,
             side_pots=(),
             button=self.button,
@@ -365,7 +393,6 @@ class Game:
             min_raise=None,
             max_raise=None,
             action_log_this_hand=(),
-            shown_cards_at_showdown=dict(result.shown_cards) if result else {},
         )
 
 
@@ -375,4 +402,3 @@ class _Legal:
     to_call: int
     min_raise: int | None
     max_raise: int | None
-
