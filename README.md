@@ -22,6 +22,14 @@ npm run dev
 
 Open http://localhost:5173. It should say "Server: ok".
 
+## Play in the terminal
+
+```bash
+cd server
+uv run python -m app.cli --bots 5             # you vs 5 bots; f/k/c/b N/r N/a, q to quit
+uv run python -m app.cli --auto --hands 1000  # bots only
+```
+
 ## Tests
 
 ```bash
@@ -32,7 +40,7 @@ cd web && npm run lint && npm run build
 ## Status
 
 - [x] Phase 0: scaffold, CI, pokerkit side-pot spike
-- [ ] Phase 1: engine + terminal play vs bots
+- [x] Phase 1: engine + terminal play vs bots
 - [ ] Phase 2: local web table
 - [ ] Phase 3: multiplayer + host controls
 - [ ] Phase 4: emotion + real profiles
