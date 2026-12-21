@@ -32,6 +32,9 @@ web/src/
 - Automate `RUNOUT_COUNT_SELECTION` unless the room has run-it-twice on; otherwise an all-in hand stalls waiting for that choice.
 - In tests, deal hole and board cards by hand and burn with `burn_card("??")` so the deck stays deterministic. See `server/tests/test_pokerkit_spike.py`.
 - Use `Mode.CASH_GAME`.
+- pokerkit's own hole/board dealing uses an unseeded shuffle, so `Game` deals every card from our seeded `Deck` (or a `RiggedDeck` in tests).
+- `state.can_fold()` is True even when checking is free (it only warns). `Game` doesn't offer fold then.
+- Once everyone else is all in, pokerkit won't let a player raise, so `all_in` isn't legal there; only call or fold.
 
 ## Working style
 - Work one phase at a time (phases are in `docs/SPEC.md` §9). Stop at the phase's acceptance criteria.
