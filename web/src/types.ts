@@ -61,12 +61,35 @@ export interface SeatView {
   my_fold_verdict: "won" | "split" | "lost" | null;
   /** Cards players chose to show after the hand, by seat. */
   shown_by_choice: Record<string, string[]>;
+  /** Every board: two with a double-board bomb pot or when it was run twice. `board` is the first. */
+  boards: string[][];
+  my_best_hands: (BestHand | null)[];
+  /** What each player posted, when this hand is a bomb pot (0: not one). */
+  bomb_pot: number;
+  straddle: number;
+  straddle_seat: number | null;
+  run_twice: boolean;
+  /** Side-game payments after this hand (7-2 bounties, the nit game). */
+  side_payments: SidePayment[];
+  /** Nit game: seats that haven't won a pot this round. */
+  nit_holders: number[];
+  /** Firetruck: pots won in a row, by seat. */
+  win_streaks: Record<string, number>;
   clock: Clock | null;
+}
+
+export interface SidePayment {
+  game: "seven_deuce" | "nit" | "firetruck";
+  payer: number;
+  payee: number;
+  amount: number;
 }
 
 export interface PotResult {
   amount: number;
   winners: Record<string, number>;
+  /** Which board (or run) this share was won on, when there were two. */
+  board: number | null;
 }
 
 export interface HandResult {
@@ -79,6 +102,9 @@ export interface HandResult {
   shown_cards: Record<string, string[]>;
   rabbit_cards: string[];
   hand_names: Record<string, string>;
+  boards: string[][];
+  hand_names_by_board: Record<string, string>[];
+  bomb_pot: number;
 }
 
 export interface RoomSettings {
@@ -97,6 +123,18 @@ export interface RoomSettings {
   seat_approval: boolean;
   reveal_bots: boolean;
   show_bot_thinking: boolean;
+  straddle: boolean;
+  run_it_twice: boolean;
+  bomb_pot_every_n: number;
+  bomb_pot_bb: number;
+  bomb_pot_double_board: boolean;
+  bomb_pot_variant: Variant | "";
+  seven_deuce: boolean;
+  seven_deuce_bb: number;
+  nit_game: boolean;
+  nit_game_bb: number;
+  firetruck: boolean;
+  firetruck_bb: number;
 }
 
 export type RoomStatus = "waiting" | "running" | "paused";
@@ -122,6 +160,14 @@ export interface RoomInfo {
   host_id: string | null;
   seats: RoomSeat[];
   pending: SeatRequest[];
+  /** The host called a bomb pot for the next hand. */
+  bomb_next: boolean;
+}
+
+/** Chips in and out of the table, per person, and who pays whom to settle up. */
+export interface Ledger {
+  players: { name: string; bought_in: number; cashed_out: number; stack: number; seated: boolean; net: number }[];
+  transfers: { from: string; to: string; amount: number }[];
 }
 
 export interface Welcome {
@@ -206,6 +252,7 @@ export type ServerMessage =
   | ({ type: "welcome" } & Welcome)
   | ({ type: "insights" } & Insights)
   | ({ type: "coach" } & CoachNotes)
+  | ({ type: "ledger" } & Ledger)
   | { type: "error"; code: string; message: string };
 
 export type MoveGroup = "fold" | "check" | "call" | "bet/raise";

@@ -159,9 +159,22 @@ const VERDICT: Record<string, [string, string]> = {
  * My hole cards, large, with the best hand they make right now. After a hand: what a
  * folded hand would have made, and buttons to show my cards (click a card to show just it).
  */
-export function MyHand({ view, onShow }: { view: SeatView; onShow: (cards: string[]) => void }) {
+export function MyHand({
+  view,
+  onShow,
+  sevenDeuce = false,
+  won = false,
+}: {
+  view: SeatView;
+  onShow: (cards: string[]) => void;
+  /** The room plays the 7-2 game. */
+  sevenDeuce?: boolean;
+  /** I won chips in the hand that just ended. */
+  won?: boolean;
+}) {
   if (!view.my_hole_cards.length) return null;
   const best = view.my_best_hand;
+  const perBoard = (view.boards?.length ?? 1) > 1 ? view.my_best_hands : null;
   const inBest = new Set(best?.cards ?? []);
   const folded = view.players.find((p) => p.seat === view.my_seat)?.status === "folded";
   const over = view.street === "complete";
@@ -170,6 +183,10 @@ export function MyHand({ view, onShow }: { view: SeatView; onShow: (cards: strin
   const canShow = over && !view.shown_cards_at_showdown[seat] && shown.size < view.my_hole_cards.length;
   const whatIf = over && folded ? view.my_folded_hand : null;
   const whatIfCards = new Set(whatIf?.cards ?? []);
+  const ranks = view.my_hole_cards.map((c) => c[0]).sort().join("");
+  const bounty = (view.side_payments ?? []).filter((p) => p.game === "seven_deuce" && p.payee === view.my_seat);
+  const claim = over && sevenDeuce && won && ranks === "27" && canShow && !bounty.length;
+  const chipsFmt = (n: number) => n.toLocaleString();
   return (
     <div className="flex items-end gap-3">
       <div className={cn("flex -space-x-2", folded && !whatIf && "opacity-50")}>
@@ -210,6 +227,19 @@ export function MyHand({ view, onShow }: { view: SeatView; onShow: (cards: strin
               <div className={cn("text-xs font-medium", VERDICT[view.my_fold_verdict][1])}>{VERDICT[view.my_fold_verdict][0]}</div>
             )}
           </motion.div>
+        ) : perBoard ? (
+          <div className="space-y-1">
+            <div className="text-[11px] uppercase tracking-wider text-muted-foreground">{folded ? "You folded" : "Your hands"}</div>
+            {perBoard.map(
+              (h, b) =>
+                h && (
+                  <div key={b} className={cn("rounded-lg px-2.5 py-0.5 text-sm font-semibold", CATEGORY_TONE[h.category], folded && "opacity-60")}>
+                    <span className="mr-1.5 text-[10px] uppercase opacity-70">{view.bomb_pot ? "Board" : "Run"} {b + 1}</span>
+                    {h.name}
+                  </div>
+                ),
+            )}
+          </div>
         ) : (
           best && (
             <motion.div key={best.name} initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} className="space-y-1">
@@ -220,10 +250,21 @@ export function MyHand({ view, onShow }: { view: SeatView; onShow: (cards: strin
             </motion.div>
           )
         )}
-        {canShow && (
-          <Button size="sm" variant="secondary" className="h-7" onClick={() => onShow(view.my_hole_cards)}>
-            <Eye /> Show {shown.size ? "the rest" : "cards"}
+        {bounty.length > 0 && (
+          <div className="rounded-lg bg-gold px-2.5 py-1 text-sm font-semibold text-zinc-900">
+            7-2 bounty: +{chipsFmt(bounty.reduce((t, p) => t + p.amount, 0))}
+          </div>
+        )}
+        {claim ? (
+          <Button size="sm" className="h-7 bg-gold text-zinc-900 hover:bg-gold/90" onClick={() => onShow(view.my_hole_cards)}>
+            <Eye /> Show your 7-2 to collect
           </Button>
+        ) : (
+          canShow && (
+            <Button size="sm" variant="secondary" className="h-7" onClick={() => onShow(view.my_hole_cards)}>
+              <Eye /> Show {shown.size ? "the rest" : "cards"}
+            </Button>
+          )
         )}
       </div>
     </div>

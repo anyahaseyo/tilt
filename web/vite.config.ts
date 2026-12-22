@@ -10,6 +10,8 @@ export default defineConfig({
     alias: { "@": path.resolve(import.meta.dirname, "./src") },
   },
   server: {
+    // Let friends in through a Cloudflare quick tunnel or Tailscale Funnel (see the README).
+    allowedHosts: [".trycloudflare.com", ".ts.net"],
     proxy: {
       "/api": {
         target: "http://localhost:8000",

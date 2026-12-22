@@ -1,4 +1,4 @@
-import { Check, Pause, Play, X } from "lucide-react";
+import { Bomb, Check, Pause, Play, X } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -55,6 +55,9 @@ export function HostPanel({
               </Button>
             )}
           </div>
+          <Button variant="secondary" className="w-full" disabled={room.bomb_next} onClick={api.bombPot}>
+            <Bomb /> {room.bomb_next ? "Bomb pot called for the next hand" : `Bomb pot next hand (${room.settings.bomb_pot_bb} BB each)`}
+          </Button>
 
           {room.pending.length > 0 && (
             <div className="space-y-2">

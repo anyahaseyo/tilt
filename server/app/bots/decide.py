@@ -53,7 +53,7 @@ def decide(
 
 
 def _preflop(view: SeatView, p: Personality, rng: random.Random, t: dict, cal: Calibration) -> Action:
-    bb = view.big_blind
+    bb = view.straddle or view.big_blind  # a straddle is the real big blind
     cards = view.my_hole_cards
     pct = plo_percentile(cards) if len(cards) >= 4 else percentile(cards)
     t["strength"] = round(1 - pct, 3)
@@ -137,12 +137,17 @@ def _position_factor(view: SeatView) -> float:
 def _postflop(view: SeatView, p: Personality, rng: random.Random, sims: int, t: dict) -> Action:
     me = view.my_seat
     opponents = sum(1 for pl in view.players if pl.seat != me and pl.status in ("active", "all_in"))
-    equity = estimate_equity(view.my_hole_cards, view.board, min(opponents, 5), rng, sims)
+    # With two boards each wins half the pot, so the equity that matters is the average.
+    boards = view.boards or (view.board,)
+    equity = sum(
+        estimate_equity(view.my_hole_cards, b, min(opponents, 5), rng, max(1, sims // len(boards)))
+        for b in boards
+    ) / len(boards)
     t["strength"] = round(equity, 3)
     strong_cut = max(0.45, 0.70 - 0.08 * (opponents - 1))
     fair_share = 1 / (opponents + 1)
     aggr = p.aggression / (1 + p.aggression)
-    bluff = p.bluff_rate * (1.3 if _in_position(view) else 1.0) * (1.25 if _scary(view.board) else 1.0)
+    bluff = p.bluff_rate * (1.3 if _in_position(view) else 1.0) * (1.25 if any(_scary(b) for b in boards) else 1.0)
 
     street_log = [a for a in view.action_log_this_hand if a.street == view.street]
     bets = [a for a in street_log if a.kind in RAISES]

@@ -1,4 +1,4 @@
-import { Bot, MoreVertical, Plus, UserMinus, Wallet, WifiOff } from "lucide-react";
+import { Bot, Flame, MoreVertical, Plus, UserMinus, Wallet, WifiOff } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -54,8 +54,10 @@ export function Table(props: Props) {
   const anchor = view.my_seat ?? 0; // my seat at the bottom; spectators see seat 0 there
   const { sb, bb } = blindSeats(view);
   const inHand = view.street !== "waiting";
-  const best = new Set(view.my_best_hand?.cards ?? []);
   const names = new Map(view.players.map((p) => [p.seat, p.name]));
+  const boards = view.boards?.length ? view.boards : [view.board];
+  // Two boards are a double-board bomb pot, or a hand run twice.
+  const boardLabel = view.bomb_pot > 0 ? "Board" : "Run";
 
   return (
     <div className="relative mx-auto aspect-[4/5] w-full max-w-5xl sm:aspect-[16/9]">
@@ -63,21 +65,36 @@ export function Table(props: Props) {
 
       {/* Center: board, rabbit cards, pot, result. */}
       <div className="absolute inset-x-0 top-1/2 flex -translate-y-1/2 flex-col items-center gap-3">
-        <div className="flex min-h-16 items-center gap-1.5">
-          {view.board.map((c, i) => (
-            <Card key={c} card={c} size="md" glow={best.has(c)} delay={i < 3 ? i * 0.08 : 0} />
-          ))}
-          {view.rabbit_cards.map((c, i) => (
-            <div key={c} className="relative">
-              <Card card={c} size="md" dim delay={0.3 + i * 0.12} />
-              {i === 0 && (
-                <span className="absolute -top-5 left-0 text-[10px] font-semibold uppercase tracking-wider text-white/60">
-                  rabbit
+        {view.bomb_pot > 0 && view.street !== "waiting" && (
+          <div className="rounded-full bg-orange-500/90 px-3 py-0.5 text-[11px] font-bold uppercase tracking-wider text-white">
+            Bomb pot · {chips(view.bomb_pot)} each
+          </div>
+        )}
+        {boards.map((board, b) => {
+          const best = new Set(view.my_best_hands?.[b]?.cards ?? (b === 0 ? view.my_best_hand?.cards : []) ?? []);
+          return (
+            <div key={b} className={cn("flex items-center gap-1.5", boards.length > 1 ? "min-h-12" : "min-h-16")}>
+              {boards.length > 1 && (
+                <span className="w-12 text-right text-[10px] font-semibold uppercase tracking-wider text-white/60">
+                  {boardLabel} {b + 1}
                 </span>
               )}
+              {board.map((c, i) => (
+                <Card key={`${b}-${c}`} card={c} size={boards.length > 1 ? "sm" : "md"} glow={best.has(c)} delay={i < 3 ? i * 0.08 : 0} />
+              ))}
+              {b === 0 && view.rabbit_cards.map((c, i) => (
+                <div key={c} className="relative">
+                  <Card card={c} size="md" dim delay={0.3 + i * 0.12} />
+                  {i === 0 && (
+                    <span className="absolute -top-5 left-0 text-[10px] font-semibold uppercase tracking-wider text-white/60">
+                      rabbit
+                    </span>
+                  )}
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
+          );
+        })}
         <AnimatePresence mode="wait">
           {result ? (
             <ResultBanner key={`r${result.hand_id}`} result={result} names={names} />
@@ -116,7 +133,18 @@ export function Table(props: Props) {
                   player={player}
                   roomSeat={roomSeat}
                   isMe={seat === view.my_seat}
-                  marker={seat === view.button ? "D" : inHand && seat === sb ? "SB" : inHand && seat === bb ? "BB" : null}
+                  marker={
+                    seat === view.button
+                      ? "D"
+                      : !inHand || view.bomb_pot > 0
+                        ? null
+                        : seat === sb
+                          ? "SB"
+                          : seat === bb
+                            ? "BB"
+                            : null
+                  }
+                  straddler={inHand && view.bomb_pot === 0 && seat === view.straddle_seat}
                 />
               ) : (
                 <EmptySeat {...props} seat={seat} />
@@ -174,9 +202,11 @@ interface SeatPodProps extends Props {
   roomSeat?: RoomSeat;
   isMe: boolean;
   marker: "D" | "SB" | "BB" | null;
+  /** Posted the straddle this hand (three-handed, that's the button). */
+  straddler: boolean;
 }
 
-function SeatPod({ view, viewAt, room, result, isHost, seat, player, roomSeat, isMe, marker, ...actions }: SeatPodProps) {
+function SeatPod({ view, viewAt, room, result, isHost, seat, player, roomSeat, isMe, marker, straddler, ...actions }: SeatPodProps) {
   const chips = useChips();
   const { hud } = useDisplay();
   const name = player?.name ?? roomSeat?.name ?? "";
@@ -270,6 +300,27 @@ function SeatPod({ view, viewAt, room, result, isHost, seat, player, roomSeat, i
             )}
           >
             {marker}
+          </span>
+        )}
+        {straddler && (
+          <span className="grid h-5 place-items-center rounded-full bg-secondary px-1.5 text-[10px] font-bold text-secondary-foreground" title="Straddled">
+            STR
+          </span>
+        )}
+        {room.settings.nit_game && view.nit_holders?.includes(seat) && (
+          <span
+            className="rounded-full bg-amber-400 px-1.5 text-[10px] font-bold uppercase leading-5 text-zinc-900"
+            title="Hasn't won a pot this nit round"
+          >
+            nit
+          </span>
+        )}
+        {room.settings.firetruck && (view.win_streaks?.[String(seat)] ?? 0) > 0 && (
+          <span
+            className="flex items-center gap-0.5 rounded-full bg-red-600 px-1.5 text-[10px] font-bold leading-5 text-white"
+            title="Pots won in a row (three pays the firetruck bounty)"
+          >
+            <Flame className="size-3" /> {view.win_streaks[String(seat)]}/3
           </span>
         )}
         {roomSeat?.away && (
@@ -371,8 +422,13 @@ function ResultBanner({ result, names }: { result: HandResult; names: Map<number
       {result.pots.map((pot, i) => {
         const seats = Object.keys(pot.winners);
         const who = seats.map((s) => names.get(Number(s)) ?? `Seat ${s}`).join(" and ");
-        const label = result.pots.length > 1 ? (i === 0 ? "the main pot" : `side pot ${i}`) : "the pot";
-        const hand = seats.length === 1 ? result.hand_names[seats[0]] : undefined;
+        const onBoard = pot.board !== null && pot.board !== undefined && (result.boards?.length ?? 1) > 1;
+        const potsOnBoard = result.pots.filter((p) => p.board === pot.board);
+        const k = potsOnBoard.indexOf(pot);
+        const which = potsOnBoard.length > 1 ? (k === 0 ? "the main pot" : `side pot ${k}`) : "the pot";
+        const label = onBoard ? `${which} on ${result.bomb_pot ? "board" : "run"} ${pot.board! + 1}` : result.pots.length > 1 ? (i === 0 ? "the main pot" : `side pot ${i}`) : "the pot";
+        const names_ = onBoard ? result.hand_names_by_board?.[pot.board!] : result.hand_names;
+        const hand = seats.length === 1 ? names_?.[seats[0]] : undefined;
         return (
           <div key={i}>
             <span className="font-semibold text-gold">{who}</span> {seats.length > 1 ? "split" : "wins"} {label} (

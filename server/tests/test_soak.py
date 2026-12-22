@@ -40,6 +40,8 @@ def test_thousand_bot_hands_six_handed():
     [
         (2, {}),
         (3, {"ante": 5}),
+        (6, {"straddle": True, "ante": 5}),
+        (6, {"run_it_twice": True, "bomb_pot_every_n": 3, "bomb_pot_double_board": True, "bomb_pot_variant": "PLO"}),
         (9, {"starting_stack": 400}),  # short stacks force many all-ins
         (6, {"variant": "PLO"}),
         (4, {"variant": "PLO", "starting_stack": 300, "rabbit_hunting": True}),

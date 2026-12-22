@@ -28,9 +28,9 @@ def test_defaults_match_spec():
         {"variant": "PLO6", "max_seats": 8},  # 8 x 6 cards + board and burns > 52
         {"min_buy_in": 3000},  # above the starting stack
         {"max_buy_in": 1000},  # below the starting stack
-        {"straddle": True},
-        {"run_it_twice": True},
-        {"bomb_pot_every_n": 5},
+        {"bomb_pot_bb": 0},
+        {"bomb_pot_bb": 6},  # bomb pots go up to 5 big blinds
+        {"bomb_pot_variant": "PLO8"},
     ],
 )
 def test_invalid_or_unsupported_settings_are_rejected(changes):

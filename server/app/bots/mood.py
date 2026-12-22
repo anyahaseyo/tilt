@@ -129,6 +129,8 @@ def _bad_beat_equity(view: SeatView, result: HandResult) -> float | None:
     me = view.my_seat
     if me not in result.shown_cards or result.won.get(me, 0) > 0 or len(view.board) < 5:
         return None
+    if len(result.boards) > 1:  # two boards or runouts: no single board to judge by
+        return None
     log = view.action_log_this_hand
     if not log:
         return None
@@ -166,7 +168,7 @@ def _bluffed_off(view: SeatView, result: HandResult) -> bool:
     me = view.my_seat
     log = view.action_log_this_hand
     folds = [i for i, a in enumerate(log) if a.seat == me and a.kind is ActionKind.FOLD]
-    if not folds or len(view.board) < 5:
+    if not folds or len(view.board) < 5 or len(result.boards) > 1:
         return False
     i = folds[0]
     bettor = next((a.seat for a in reversed(log[:i]) if a.kind in _RAISES), None)

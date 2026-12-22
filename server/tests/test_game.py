@@ -380,3 +380,41 @@ def test_no_rabbit_when_off_or_after_a_full_board():
     game.start_hand()
     play_to_end(game)
     assert game.last_result.rabbit_cards == ()
+
+
+# ---- straddles ----
+
+
+def test_straddle_posts_two_big_blinds_and_acts_last_preflop():
+    game = make_game({s: 1000 for s in range(4)}, straddle=True)
+    game.start_hand()
+    view = game.view_for_seat(0)
+    # Button 0, so 1 posts the small blind, 2 the big blind and 3 straddles.
+    assert (view.straddle, view.straddle_seat) == (40, 3)
+    assert [view.player(s).bet_this_street for s in (1, 2, 3)] == [10, 20, 40]
+    assert game.to_act == 0 and view.to_call == 40 and view.min_raise == 80
+    for seat in (0, 1, 2):
+        game.act(seat, Action.call())
+    assert game.to_act == 3  # the straddler's option
+    assert ActionKind.CHECK in game.view_for_seat(3).legal_actions
+    game.act(3, Action.check())
+    assert game.view_for_seat(0).street == "flop" and game.view_for_seat(0).pot == 160
+
+
+def test_no_straddle_heads_up():
+    game = make_game({0: 1000, 1: 1000}, straddle=True)
+    game.start_hand()
+    view = game.view_for_seat(0)
+    assert view.straddle == 0 and view.straddle_seat is None and view.pot == 30
+
+
+def test_straddle_chips_conserved_over_many_hands():
+    game = make_game({0: 300, 1: 800, 2: 2000, 3: 150}, straddle=True)
+    for _ in range(40):
+        for seat, ts in game.seats.items():
+            if ts.stack == 0:
+                game.rebuy(seat, 300)
+        before = game.total_chips()
+        game.start_hand()
+        play_to_end(game)
+        assert game.total_chips() == before
