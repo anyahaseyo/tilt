@@ -8,10 +8,14 @@ export interface DisplayPrefs {
   bigBlinds: boolean;
   /** HUD: each player's stats so far under their seat. */
   hud: boolean;
+  /** A sound (and a buzz on phones) when it's my turn and when my clock runs low. */
+  sounds: boolean;
+  /** After each hand, what a solid player would have done at my decisions. */
+  coach: boolean;
 }
 
 const KEY = "tilt.display";
-export const DEFAULT_PREFS: DisplayPrefs = { fourColor: false, bigBlinds: false, hud: false };
+export const DEFAULT_PREFS: DisplayPrefs = { fourColor: false, bigBlinds: false, hud: false, sounds: true, coach: false };
 
 export function loadPrefs(): DisplayPrefs {
   try {

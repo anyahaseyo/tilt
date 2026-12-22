@@ -5,13 +5,13 @@ outbound state is built by view_for_seat so no seat sees another's hole cards.
 """
 
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from pokerkit import Automation, Mode, NoLimitTexasHoldem, PotLimitOmahaHoldem, State
 from pokerkit.state import ChipsPulling, ChipsPushing, HoleCardsShowingOrMucking
 
 from .cards import Deck
-from .hand_name import best_hand
+from .hand_name import BestHand, best_hand, hand_rank
 from .settings import RoomSettings
 from .types import (
     Action,
@@ -70,6 +70,7 @@ class _Hand:
     variant: str = "NLHE"
     rabbit_hunting: bool = False
     rabbit: tuple[str, ...] = ()
+    shown_by_choice: dict[int, tuple[str, ...]] = field(default_factory=dict)
 
 
 class Game:
@@ -285,6 +286,9 @@ class Game:
         mine = seat in index
         my_cards = hand.holes[seat] if mine and seat in self.seats else ()
         board = self._board(state)
+        folded_hand, verdict = (None, None)
+        if complete and seat in folded and my_cards:
+            folded_hand, verdict = self._what_if(hand, my_cards, board)
         return SeatView(
             hand_id=hand.hand_id,
             variant=hand.variant,
@@ -312,7 +316,26 @@ class Game:
             shown_cards_at_showdown=self._shown_cards(hand),
             rabbit_cards=hand.rabbit if complete else (),
             my_best_hand=best_hand(my_cards, board),
+            my_folded_hand=folded_hand,
+            my_fold_verdict=verdict,
+            shown_by_choice=dict(hand.shown_by_choice),
         )
+
+    def show_cards(self, seat: int, cards: tuple[str, ...]) -> None:
+        """After a hand, `seat` shows some or all of its hole cards to the table."""
+        hand = self._last_hand
+        if self._hand is not None or hand is None:
+            raise IllegalAction("cards can be shown only between hands")
+        mine = hand.holes.get(seat)
+        if not mine:
+            raise IllegalAction("you weren't dealt in last hand")
+        if not cards or not set(cards) <= set(mine) or len(set(cards)) != len(cards):
+            raise IllegalAction("you can only show your own cards")
+        if seat in self._shown_cards(hand):
+            raise IllegalAction("your cards were already shown at showdown")
+        # Keep the hole cards' order, and add to anything shown already.
+        shown = set(cards) | set(hand.shown_by_choice.get(seat, ()))
+        hand.shown_by_choice[seat] = tuple(c for c in mine if c in shown)
 
     # ---- internals ----
 
@@ -416,6 +439,20 @@ class Game:
         )
         self._last_hand = hand
         self._hand = None
+
+    def _what_if(self, hand: _Hand, cards: tuple[str, ...], board: tuple[str, ...]) -> tuple[BestHand | None, str | None]:
+        """What my folded cards would have made, from public cards only (run-out and shows)."""
+        runout = board + hand.rabbit
+        if len(runout) < 3:
+            return None, None
+        made = best_hand(cards, runout)
+        shown = self._shown_cards(hand)
+        winners = {s for s, chips in (self.last_result.won.items() if self.last_result else ()) if chips > 0}
+        shown_winners = [shown[s] for s in winners if s in shown]
+        if len(runout) < 5 or not shown_winners:
+            return made, None  # nobody showed a winning hand to compare against
+        mine, best = hand_rank(cards, runout), min(hand_rank(c, runout) for c in shown_winners)
+        return made, "won" if mine < best else "split" if mine == best else "lost"
 
     def _rabbit(self, hand: _Hand) -> tuple[str, ...]:
         """The board cards that would have come, dealt the same way (burn, then deal)."""

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { hostToken, reconnectToken, saveReconnectToken } from "@/lib/storage";
-import type { ActionKind, HandRecord, HandResult, Insights, RoomInfo, RoomSettings, SeatView, ServerMessage, Welcome } from "./types";
+import type { ActionKind, CoachNotes, HandRecord, HandResult, Insights, RoomInfo, RoomSettings, SeatView, ServerMessage, Welcome } from "./types";
 
 export type Connection = "connecting" | "open" | "closed" | "ended";
 
@@ -20,7 +20,7 @@ const FATAL: Record<string, string> = {
  * One WebSocket to a room. Joins with the saved reconnect token (so a refresh gets the
  * same player and seat back), reconnects after drops, and keeps the latest pushed state.
  */
-export function useRoom(roomId: string, name: string) {
+export function useRoom(roomId: string, name: string, coach = false) {
   const [view, setView] = useState<SeatView | null>(null);
   const [viewAt, setViewAt] = useState(0);
   const [room, setRoom] = useState<RoomInfo | null>(null);
@@ -30,6 +30,9 @@ export function useRoom(roomId: string, name: string) {
   const [ended, setEnded] = useState<string | null>(null);
   const [insights, setInsights] = useState<Insights[]>([]);
   const [history, setHistory] = useState<HandRecord[]>([]);
+  const [coaching, setCoaching] = useState<CoachNotes[]>([]);
+  // The server forgets coach mode with the connection's player only on restart, so say it on every join.
+  const coachRef = useRef(coach);
   const socket = useRef<WebSocket | null>(null);
   const latestView = useRef<SeatView | null>(null);
 
@@ -59,6 +62,10 @@ export function useRoom(roomId: string, name: string) {
           case "welcome":
             saveReconnectToken(roomId, msg.reconnect_token);
             setMe(msg);
+            if (coachRef.current) ws.send(JSON.stringify({ type: "coach", on: true }));
+            break;
+          case "coach":
+            setCoaching((list) => [msg, ...list.filter((c) => c.hand_id !== msg.hand_id)].slice(0, 30));
             break;
           case "state":
             latestView.current = msg;
@@ -122,6 +129,12 @@ export function useRoom(roomId: string, name: string) {
     else toast.error("Not connected. Reconnecting…");
   }, []);
 
+  useEffect(() => {
+    coachRef.current = coach;
+    const ws = socket.current;
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "coach", on: coach }));
+  }, [coach]);
+
   const commands = {
     act: (kind: ActionKind, amount = 0) => send({ type: "action", kind, amount }),
     sit: (seat: number, buy_in?: number) => send({ type: "sit", seat, buy_in }),
@@ -136,13 +149,14 @@ export function useRoom(roomId: string, name: string) {
     setStack: (seat: number, amount: number) => send({ type: "set_stack", seat, amount }),
     approve: (player_id: string) => send({ type: "approve", player_id }),
     deny: (player_id: string) => send({ type: "deny", player_id }),
+    show: (cards: string[]) => send({ type: "show", cards }),
   };
 
   // Only show a result for the hand still on the table.
   const shownResult = result && view && result.hand_id === view.hand_id ? result : null;
   const isHost = me !== null && room !== null && room.host_id === me.player_id;
 
-  return { view, viewAt, room, result: shownResult, me, isHost, connection, ended, insights, history, ...commands };
+  return { view, viewAt, room, result: shownResult, me, isHost, connection, ended, insights, history, coaching, ...commands };
 }
 
 export type RoomApi = ReturnType<typeof useRoom>;

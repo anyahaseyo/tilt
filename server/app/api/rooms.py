@@ -101,6 +101,10 @@ async def dispatch(room: Room, player: Player, msg: Any) -> None:
             await room.handle_action(player, kind, amount)
         case m.Rebuy(amount=amount):
             await room.handle_rebuy(player, amount)
+        case m.Show(cards=cards):
+            await room.handle_show(player, tuple(cards))
+        case m.Coach(on=on):
+            room.set_coach(player, on)
         case m.UpdateSettings(settings=changes):
             await room.update_settings(changes.model_dump(exclude_none=True))
         case m.AddBot(seat=seat, profile_id=profile):
