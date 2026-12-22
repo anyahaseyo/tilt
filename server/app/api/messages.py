@@ -58,6 +58,13 @@ class Coach(_Message):
     on: bool
 
 
+class RunTwice(_Message):
+    """Whether I agree to run it twice when I'm all in (the room must allow it)."""
+
+    type: Literal["run_twice"]
+    on: bool
+
+
 # ---- host only ----
 
 
@@ -76,6 +83,13 @@ class SettingsChanges(_Message):
     allow_rebuy: bool | None = None
     run_it_twice: bool | None = None
     bomb_pot_every_n: Annotated[int, Field(ge=0, le=100)] | None = None
+    bomb_pot_bb: Annotated[int, Field(ge=1, le=5)] | None = None
+    bomb_pot_double_board: bool | None = None
+    bomb_pot_variant: Literal["", "NLHE", "PLO", "PLO5", "PLO6"] | None = None
+    seven_deuce: bool | None = None
+    seven_deuce_bb: Annotated[int, Field(ge=1, le=100)] | None = None
+    nit_game: bool | None = None
+    nit_game_bb: Annotated[int, Field(ge=1, le=100)] | None = None
     seat_approval: bool | None = None
     bot_fill: bool | None = None
     reveal_bots: bool | None = None
@@ -122,6 +136,12 @@ class Deny(_Message):
     player_id: Token
 
 
+class BombPot(_Message):
+    """Make the next hand a bomb pot."""
+
+    type: Literal["bomb_pot"]
+
+
 class Pause(_Message):
     type: Literal["pause"]
 
@@ -134,11 +154,11 @@ class Start(_Message):
     type: Literal["start"]
 
 
-HOST_ONLY = (UpdateSettings, AddBot, RemoveBot, Kick, SetStack, Approve, Deny, Pause, Resume, Start)
+HOST_ONLY = (UpdateSettings, AddBot, RemoveBot, Kick, SetStack, Approve, Deny, BombPot, Pause, Resume, Start)
 
 ClientMessage = Annotated[
-    Join | Sit | Stand | ActionMessage | Rebuy | Show | Coach
-    | UpdateSettings | AddBot | RemoveBot | Kick | SetStack | Approve | Deny | Pause | Resume | Start,
+    Join | Sit | Stand | ActionMessage | Rebuy | Show | Coach | RunTwice
+    | UpdateSettings | AddBot | RemoveBot | Kick | SetStack | Approve | Deny | BombPot | Pause | Resume | Start,
     Field(discriminator="type"),
 ]
 client_message = TypeAdapter(ClientMessage)

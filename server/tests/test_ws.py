@@ -83,6 +83,7 @@ def test_guests_cannot_use_host_controls():
                 {"type": "set_stack", "seat": 1, "amount": 1},
                 {"type": "update_settings", "settings": {"big_blind": 100}},
                 {"type": "pause"},
+                {"type": "bomb_pot"},
             ):
                 ws.send_json(msg)
                 assert receive_until(ws, "error")["code"] == "not_host"
@@ -97,6 +98,15 @@ def test_host_controls_over_the_socket():
             receive_until(ws, "room", lambda m: any(s["seat"] == 5 for s in m["seats"]))
             ws.send_json({"type": "update_settings", "settings": {"small_blind": 25, "big_blind": 50}})
             receive_until(ws, "room", lambda m: m["settings"]["big_blind"] == 50)
+            ws.send_json({"type": "update_settings", "settings": {"bomb_pot_bb": 5, "bomb_pot_double_board": True,
+                                                                   "bomb_pot_variant": "PLO5", "seven_deuce": True,
+                                                                   "nit_game": True, "straddle": True, "run_it_twice": True}})
+            receive_until(ws, "room", lambda m: m["settings"]["bomb_pot_variant"] == "PLO5" and m["settings"]["nit_game"])
+            ws.send_json({"type": "bomb_pot"})
+            receive_until(ws, "room", lambda m: m["bomb_next"])
+            ws.send_json({"type": "run_twice", "on": False})
+            ws.send_json({"type": "update_settings", "settings": {"bomb_pot_bb": 6}})  # over 5 BB
+            assert receive_until(ws, "error")["code"] == "bad_message"
             ws.send_json({"type": "update_settings", "settings": {"big_blind": 5}})
             assert receive_until(ws, "error")["code"] == "bad_settings"
             ws.send_json({"type": "update_settings", "settings": {"big_blind": 50, "rake": 5}})

@@ -1,10 +1,12 @@
 """HTTP endpoints to create and look up rooms, and the per-room WebSocket."""
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from app.data.export import history_text
 from app.engine.settings import RoomSettings
 from app.rooms.room import Player, Room, RoomError, RoomManager, error_message
 
@@ -44,6 +46,23 @@ async def room_info(room_id: str, request: Request) -> dict[str, Any]:
         raise HTTPException(404, detail={"code": e.code, "message": e.message}) from e
     return {"room_id": room.id, "status": room.status, "seats_taken": len(room.seats),
             "max_seats": room.settings.max_seats}
+
+
+@router.get("/rooms/{room_id}/hands")
+async def export_hands(room_id: str, request: Request, format: Literal["json", "text"] = "json") -> Response:
+    """This room's hand histories, public information only (shown cards, never mucked ones)."""
+    try:
+        room = get_rooms(request).get(room_id)
+    except RoomError as e:
+        raise HTTPException(404, detail={"code": e.code, "message": e.message}) from e
+    name = f"tilt-{room.id}-hands"
+    if format == "text":
+        return PlainTextResponse(history_text(room.history), headers=_download(f"{name}.txt"))
+    return JSONResponse([h.to_dict() for h in room.history], headers=_download(f"{name}.json"))
+
+
+def _download(filename: str) -> dict[str, str]:
+    return {"Content-Disposition": f'attachment; filename="{filename}"'}
 
 
 @router.websocket("/rooms/{room_id}/ws")
@@ -105,6 +124,10 @@ async def dispatch(room: Room, player: Player, msg: Any) -> None:
             await room.handle_show(player, tuple(cards))
         case m.Coach(on=on):
             room.set_coach(player, on)
+        case m.RunTwice(on=on):
+            room.set_run_twice(player, on)
+        case m.BombPot():
+            await room.call_bomb_pot()
         case m.UpdateSettings(settings=changes):
             await room.update_settings(changes.model_dump(exclude_none=True))
         case m.AddBot(seat=seat, profile_id=profile):

@@ -31,6 +31,9 @@ class Deck:
     def hole_cards(self, seat: int, n: int = 2) -> list[str]:
         return self._draw(n)
 
+    def remaining(self) -> int:
+        return len(self._cards)
+
     def burn(self) -> str:
         return self._draw(1)[0]
 
@@ -57,6 +60,9 @@ class RiggedDeck(Deck):
         if len(cards) != n:
             raise ValueError(f"seat {seat} was rigged {len(cards)} cards, the game deals {n}")
         return cards
+
+    def remaining(self) -> int:
+        return len(self._cards) + len(self._board)
 
     def board(self, n: int) -> list[str]:
         take, self._board = self._board[:n], self._board[n:]

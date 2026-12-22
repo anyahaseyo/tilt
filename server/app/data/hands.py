@@ -33,6 +33,8 @@ class HandRecord:
     shown: dict[str, list[str]] = field(default_factory=dict)
     won: dict[str, int] = field(default_factory=dict)
     net: dict[str, int] = field(default_factory=dict)
+    bomb_pot: bool = False  # no preflop betting: leave it out of preflop stats
+    boards: list[list[str]] = field(default_factory=list)  # all boards, when there were two
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -61,4 +63,6 @@ def record_from_game(game: Game, result: HandResult, hand_id: str) -> HandRecord
         shown={dealt[s]: list(c) for s, c in result.shown_cards.items()},
         won={dealt[s]: c for s, c in result.won.items()},
         net={dealt[s]: c for s, c in result.net.items()},
+        bomb_pot=result.bomb_pot > 0,
+        boards=[list(b) for b in result.boards] if len(result.boards) > 1 else [],
     )

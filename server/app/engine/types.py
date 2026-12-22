@@ -67,6 +67,16 @@ class LoggedAction:
 
 
 @dataclass(frozen=True)
+class SidePayment:
+    """Chips moved between hands by a side game."""
+
+    game: str  # "seven_deuce" or "nit"
+    payer: int
+    payee: int
+    amount: int
+
+
+@dataclass(frozen=True)
 class PlayerView:
     seat: int
     name: str
@@ -103,6 +113,14 @@ class SeatView:
     # After a hand I folded: the best hand my cards make with the whole run-out (the board
     # plus any rabbit cards), and, when the board was complete and someone won at
     # showdown, whether it would have beaten the winning hand ("won", "split" or "lost").
+    boards: tuple[tuple[str, ...], ...] = ()  # all boards; `board` is the first
+    my_best_hands: tuple[BestHand | None, ...] = ()  # one per board
+    bomb_pot: int = 0  # what each player posted, when this hand is a bomb pot
+    side_payments: tuple[SidePayment, ...] = ()  # side-game payments after this hand
+    nit_holders: tuple[int, ...] = ()  # nit game: seats that haven't won a pot this round
+    run_twice: bool = False  # the room runs it twice when every all-in player agrees
+    straddle: int = 0  # the straddle posted this hand (0: none)
+    straddle_seat: int | None = None
     my_folded_hand: BestHand | None = None
     my_fold_verdict: str | None = None
     # Cards players chose to show after the hand (seat -> cards; may be just one card).
@@ -119,6 +137,7 @@ class SeatView:
 class PotResult:
     amount: int
     winners: dict[int, int]  # seat -> share of this pot
+    board: int | None = None  # which board this share was won on, when there are two
 
 
 @dataclass(frozen=True)
@@ -132,6 +151,9 @@ class HandResult:
     shown_cards: dict[int, tuple[str, ...]]
     rabbit_cards: tuple[str, ...] = ()
     hand_names: dict[int, str] = field(default_factory=dict)  # seat -> best hand, for shown cards
+    boards: tuple[tuple[str, ...], ...] = ()  # every board (two for double boards or runouts)
+    hand_names_by_board: tuple[dict[int, str], ...] = ()
+    bomb_pot: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

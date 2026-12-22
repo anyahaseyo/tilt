@@ -1,4 +1,4 @@
-import { Clock, Coins, LayoutGrid, Spade } from "lucide-react";
+import { Bomb, Clock, Coins, LayoutGrid, Spade } from "lucide-react";
 import { motion } from "motion/react";
 import type { ReactNode } from "react";
 import { Input } from "@/components/ui/input";
@@ -26,6 +26,8 @@ const VARIANTS: { id: Variant; name: string; blurb: string }[] = [
   { id: "PLO6", name: "6-Card PLO", blurb: "Six hole cards, still use exactly two. Up to 7 players." },
 ];
 
+const VARIANT_SHORT: Partial<Record<Variant, string>> = { NLHE: "Hold'em", PLO: "PLO", PLO5: "PLO5", PLO6: "PLO6" };
+
 interface Props {
   value: RoomSettings;
   onChange: (next: RoomSettings) => void;
@@ -40,7 +42,7 @@ export function SettingsForm({ value: s, onChange, minSeats = 2 }: Props) {
 
   return (
     <Tabs defaultValue="game" className="gap-4">
-      <TabsList className="grid w-full grid-cols-4">
+      <TabsList className="grid w-full grid-cols-5">
         <TabsTrigger value="game">
           <Spade /> Game
         </TabsTrigger>
@@ -49,6 +51,9 @@ export function SettingsForm({ value: s, onChange, minSeats = 2 }: Props) {
         </TabsTrigger>
         <TabsTrigger value="table">
           <LayoutGrid /> Table
+        </TabsTrigger>
+        <TabsTrigger value="extras">
+          <Bomb /> Extras
         </TabsTrigger>
         <TabsTrigger value="clock">
           <Clock /> Clock
@@ -86,6 +91,84 @@ export function SettingsForm({ value: s, onChange, minSeats = 2 }: Props) {
           checked={s.rabbit_hunting}
           onChange={(v) => set("rabbit_hunting", v)}
         />
+        <Toggle
+          label="Run it twice"
+          hint="When players are all in before the river, deal the rest twice and split the pot, if everyone all in agrees."
+          checked={s.run_it_twice}
+          onChange={(v) => set("run_it_twice", v)}
+        />
+        <Toggle
+          label="Straddle"
+          hint={`The player after the big blind posts ${2 * bb} and acts last before the flop. Needs 3 or more players.`}
+          checked={s.straddle}
+          onChange={(v) => set("straddle", v)}
+        />
+      </TabsContent>
+
+      <TabsContent value="extras" className="space-y-5">
+        <Section title="Bomb pots" hint="Everyone posts the same amount and play starts on the flop. The host can also call one any time.">
+          <div className="grid grid-cols-2 gap-3">
+            <NumberField
+              label="Everyone posts (BB)"
+              value={s.bomb_pot_bb}
+              hint={`${s.bomb_pot_bb * bb} chips each`}
+              error={errors.bomb_pot_bb}
+              onChange={(v) => set("bomb_pot_bb", v)}
+            />
+            <NumberField
+              label="Every nth hand"
+              value={s.bomb_pot_every_n}
+              hint={s.bomb_pot_every_n ? `every ${s.bomb_pot_every_n} hands` : "off: only when called"}
+              error={errors.bomb_pot_every_n}
+              onChange={(v) => set("bomb_pot_every_n", v)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-xs text-muted-foreground">Bomb pots are played as</Label>
+            <div className="flex flex-wrap gap-2">
+              {(["", ...VARIANTS.map((v) => v.id)] as (Variant | "")[]).map((id) => (
+                <button
+                  key={id || "same"}
+                  type="button"
+                  aria-pressed={s.bomb_pot_variant === id}
+                  onClick={() => set("bomb_pot_variant", id)}
+                  className={cn(
+                    "rounded-full border px-3 py-1 text-sm transition-colors hover:bg-accent",
+                    s.bomb_pot_variant === id && "border-primary bg-primary/15 text-primary",
+                  )}
+                >
+                  {id ? (VARIANT_SHORT[id] ?? id) : "Same as the table"}
+                </button>
+              ))}
+            </div>
+          </div>
+          <Toggle
+            label="Double board"
+            hint="Two boards; each pot is split between the best hand on each. 5- and 6-card PLO drop to fewer cards when there are too many players for the deck."
+            checked={s.bomb_pot_double_board}
+            onChange={(v) => set("bomb_pot_double_board", v)}
+          />
+        </Section>
+        <Section title="Side games">
+          <Toggle
+            label="7-2 game"
+            hint={`Win a pot with 7-2 and show it: everyone else dealt in pays you ${s.seven_deuce_bb} BB (${s.seven_deuce_bb * bb}).`}
+            checked={s.seven_deuce}
+            onChange={(v) => set("seven_deuce", v)}
+          />
+          {s.seven_deuce && (
+            <NumberField label="7-2 bounty (BB)" value={s.seven_deuce_bb} error={errors.seven_deuce_bb} onChange={(v) => set("seven_deuce_bb", v)} />
+          )}
+          <Toggle
+            label="Nit game"
+            hint={`Everyone holds a nit until they win a pot. The last one still holding it pays ${s.nit_game_bb} BB (${s.nit_game_bb * bb}) to each player who won one, then a new round starts.`}
+            checked={s.nit_game}
+            onChange={(v) => set("nit_game", v)}
+          />
+          {s.nit_game && (
+            <NumberField label="Nit payment (BB)" value={s.nit_game_bb} error={errors.nit_game_bb} onChange={(v) => set("nit_game_bb", v)} />
+          )}
+        </Section>
       </TabsContent>
 
       <TabsContent value="stakes" className="space-y-5">
@@ -233,6 +316,18 @@ function NumberField(props: {
         {props.error ?? props.hint}
       </p>
     </div>
+  );
+}
+
+function Section(props: { title: string; hint?: string; children: ReactNode }) {
+  return (
+    <section className="space-y-3">
+      <div>
+        <h3 className="text-sm font-semibold">{props.title}</h3>
+        {props.hint && <p className="text-sm text-muted-foreground">{props.hint}</p>}
+      </div>
+      {props.children}
+    </section>
   );
 }
 

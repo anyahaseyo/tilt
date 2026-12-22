@@ -11,9 +11,10 @@ import re
 import pytest
 
 from app.engine.settings import RoomSettings
-from app.engine.types import ActionKind
+from app.engine.cards import RiggedDeck
+from app.engine.types import Action, ActionKind
 from app.rooms.room import RoomError, RoomManager
-from app.rooms.seats import think_time
+from app.rooms.seats import BotSeat, think_time
 
 CARD = re.compile(r'"([2-9TJQKA][cdhs])"')
 
@@ -613,6 +614,52 @@ def test_showing_cards_between_hands():
         assert seen["shown_by_choice"] == {"0": [mine[0]]}
         with pytest.raises(RoomError, match="own cards"):
             await room.handle_show(host, (next(c for c in ("2c", "2d", "2h") if c not in mine),))
+        await manager.close_all()
+
+    asyncio.run(scenario())
+
+
+def test_host_calls_a_bomb_pot_for_the_next_hand():
+    async def scenario():
+        manager, room, host, client = await host_room(bots=2)
+        ana, ana_client = await guest(room, "Ana", 3)
+        with pytest.raises(RoomError):
+            room.require_host(ana)
+        await room.call_bomb_pot()
+        assert client.latest("room")["bomb_next"] is True
+        room.set_run_twice(ana, False)
+        assert room.game.seats[3].run_twice is False
+        await room.start()
+        await asyncio.gather(autoplay(room, host, client, 2), autoplay(room, ana, ana_client, 2))
+        states = [m for m in client.seen if m["type"] == "state" and m["hand_id"]]
+        first = next(m for m in states if m["hand_id"] == 1)
+        later = next(m for m in states if m["hand_id"] == 2)
+        assert first["bomb_pot"] == 2 * room.settings.big_blind and later["bomb_pot"] == 0
+        assert client.latest("room")["bomb_next"] is False
+        await manager.close_all()
+
+    asyncio.run(scenario())
+
+
+def test_a_bot_shows_its_seven_deuce_to_collect():
+    async def scenario():
+        manager, room, host, client = await host_room(bots=1)
+        room.settings.seven_deuce = True
+        bot = next(s for s, seat in room.seats.items() if isinstance(seat, BotSeat))
+        room.game.start_hand(RiggedDeck({0: "KsQh", bot: "7c2d"}, "3h8c9dJc4s"))
+        while room.game.hand_in_progress:  # the bot raises, the host folds
+            seat = room.game.to_act
+            view = room.game.view_for_seat(seat)
+            if seat == bot and view.min_raise is not None:
+                room.game.act(seat, Action.raise_to(view.min_raise) if view.to_call else Action.bet(view.min_raise))
+            elif ActionKind.FOLD in view.legal_actions:
+                room.game.act(seat, Action.fold())
+            else:
+                room.game.act(seat, Action.check())
+        room._bots_claim_seven_deuce(room.game.last_result)
+        view = room.game.view_for_seat(0)
+        assert view.shown_by_choice == {bot: ("7c", "2d")}
+        assert {(p.payer, p.payee) for p in view.side_payments} == {(0, bot)}
         await manager.close_all()
 
     asyncio.run(scenario())

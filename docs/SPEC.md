@@ -136,11 +136,11 @@ Do one phase per Claude Code session where possible.
 **Phase 5: Customisation breadth**
 - Antes, straddles, bomb pots, run it twice, PLO, rebuys and ledger, hand-history export.
 - Side games the host can switch on (details to confirm before building):
-  - Nit game (stand-up game): everyone holds a nit button until they win a pot; the last player still holding one pays the others.
-  - 7-2 game: winning a pot with 7-2 collects a bounty from every player dealt in.
-  - Firetruck.
+  - Nit game (stand-up game): everyone holds a nit button until they win a pot; the last player still holding one pays each player who won a pot that round (10 BB by default), then a new round starts.
+  - 7-2 game: winning a pot with 7-2, and showing it, collects a bounty (2 BB by default) from every other player dealt in.
+  - Firetruck (waiting for the house rules).
   - Bomb pot: everyone posts an agreed amount (up to 5 BB) and the hand starts on the flop.
-  - Double-board bomb pot in PLO (4 or 5 cards), depending on how many players: two boards, each pot split between them.
+  - Double-board bomb pot in PLO (4 or 5 cards), depending on how many players: two boards, each pot split between them. The host picks the game; 5-card drops to 4-card when the deck can't deal everyone.
 - ✅ Each option has tests and works from the host panel.
 
 **Phase 6: Deploy**

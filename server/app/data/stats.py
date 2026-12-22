@@ -99,6 +99,11 @@ def add_hand(stats: dict[str, PlayerStats], hand: HandRecord) -> None:
 
     for name in hand.players:
         s = stats.setdefault(name, PlayerStats())
+        net = hand.net.get(name, 0)
+        s.net += net
+        s.net_bb += net / max(1, hand.big_blind)
+        if hand.bomb_pot:  # nobody chose to play it: count the chips only, not the style
+            continue
         s.hands += 1
         mine_pre = [a for a in pre if a.player == name]
         s.vpip += any(a.kind in ("call", *AGGRESSIVE) for a in mine_pre)
@@ -142,9 +147,6 @@ def add_hand(stats: dict[str, PlayerStats], hand: HandRecord) -> None:
             s.showdowns += 1
             s.showdowns_won += hand.won.get(name, 0) > 0
         s.won += hand.won.get(name, 0) > 0
-        net = hand.net.get(name, 0)
-        s.net += net
-        s.net_bb += net / max(1, hand.big_blind)
 
 
 class SessionStats:

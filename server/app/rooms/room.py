@@ -20,16 +20,17 @@ from app.bots.coach import coach_hand
 from app.bots.decide import legalize
 from app.bots.equity import DEFAULT_SIMS
 from app.bots.personality import ARCHETYPES, random_personality
-from app.data.hands import record_from_game
+from app.data.hands import HandRecord, record_from_game
 from app.data.stats import SessionStats
 from app.data.store import Store
-from app.engine.game import Game
+from app.engine.game import Game, is_seven_deuce
 from app.engine.settings import RoomSettings
 from app.engine.types import Action, ActionKind, HandResult, IllegalAction, SeatView
 
 from .seats import THINK_RANGE_S, BotSeat, Seat, notify_hand_over
 
 COACH_SIMS = 100  # equity samples per coach decision (it decides several times each)
+MAX_HISTORY = 1000  # hands kept for export
 log = logging.getLogger(__name__)
 
 Send = Callable[[dict[str, Any]], Awaitable[None]]
@@ -67,6 +68,7 @@ class Player:
     seat: int | None = None
     time_bank_s: float = 0.0
     coach: bool = False  # wants coach notes on their own decisions after each hand
+    run_twice: bool = True  # agrees to run it twice when all in
 
     @property
     def connected(self) -> bool:
@@ -165,6 +167,9 @@ class Room:
         self.status = "waiting"  # "waiting" for the host to start, "running" or "paused"
         self.pending: dict[str, tuple[int, int]] = {}  # player id -> (seat, buy-in) awaiting approval
         self.leaving: set[int] = set()  # seats to free once the hand ends
+        self.bomb_next = False  # the host called a bomb pot for the next hand
+        self.history: list[HandRecord] = []  # this room's hands, for export (public info only)
+        self._sent_ledger: dict[str, Any] | None = None
         self.stats = SessionStats()  # measured from every hand this room plays
         self._queued = _Queued()
         self._turn: Turn | None = None
@@ -197,6 +202,7 @@ class Room:
                                   "reconnect_token": player.token, "is_host": player.is_host})
         await self._broadcast_room()
         await self._send_state(player)
+        await self._send(player, {"type": "ledger", **self.game.ledger_summary()})
         self._wake.set()
         return player
 
@@ -249,6 +255,7 @@ class Room:
         self.pending.pop(player.id, None)
         self.seats[seat] = HumanSeat(player)
         self.game.sit(seat, player.name, buy_in)
+        self.game.set_run_twice(seat, player.run_twice)
         player.seat = seat
         player.time_bank_s = float(self.settings.time_bank_s)
         await self._broadcast_room()
@@ -307,6 +314,26 @@ class Room:
 
     def set_coach(self, player: Player, on: bool) -> None:
         player.coach = on
+
+    def _bots_claim_seven_deuce(self, result: HandResult) -> None:
+        """A bot that wins a pot with 7-2 and no showdown shows it to collect the bounty."""
+        if not self.settings.seven_deuce:
+            return
+        for seat, chips in result.won.items():
+            mine = self.game.view_for_seat(seat).my_hole_cards  # the bot's own cards only
+            if chips > 0 and isinstance(self.seats.get(seat), BotSeat) and is_seven_deuce(mine) \
+                    and seat not in result.shown_cards:
+                self.game.show_cards(seat, mine)
+
+    def set_run_twice(self, player: Player, on: bool) -> None:
+        player.run_twice = on
+        if player.seat is not None:
+            self.game.set_run_twice(player.seat, on)
+
+    async def call_bomb_pot(self) -> None:
+        """Host: the next hand is a bomb pot."""
+        self.bomb_next = True
+        await self._broadcast_room()
 
     async def handle_rebuy(self, player: Player, amount: int) -> None:
         seat = player.seat
@@ -368,6 +395,7 @@ class Room:
         name = next(n for n in BOT_NAMES + [f"Bot{seat}"] if n not in used)
         self.seats[seat] = BotSeat(name, personality, bot_rng, self.bot_sims, self.bot_think_range)
         self.game.sit(seat, name, is_bot=True)
+        self.game.set_run_twice(seat, bot_rng.random() < 0.75)  # most bots will run it twice
         await self._broadcast_room()
         await self._broadcast_state()
         self._wake.set()
@@ -487,7 +515,10 @@ class Room:
         return human_playing and dealable >= 2
 
     async def play_hand(self) -> None:
-        self.game.start_hand()
+        self.game.start_hand(bomb_pot=self.bomb_next)
+        if self.bomb_next:
+            self.bomb_next = False
+            await self._broadcast_room()
         decisions: list[dict[str, Any]] = []
         human_moves: dict[int, list[tuple[SeatView, Action]]] = {}  # for coach notes
         while self.game.hand_in_progress:
@@ -513,6 +544,7 @@ class Room:
         result = self.game.last_result
         assert result is not None
         notify_hand_over(self.game, self.seats, result)
+        self._bots_claim_seven_deuce(result)
         await self._broadcast_state()  # the finished hand, including its last action
         await self._broadcast({"type": "hand_result", **result.to_dict()})
         await self._broadcast(self._insights(result, decisions))
@@ -575,6 +607,8 @@ class Room:
     def _insights(self, result: HandResult, decisions: list[dict[str, Any]]) -> dict[str, Any]:
         record = record_from_game(self.game, result, f"{self.id}-{result.hand_id}")
         self.stats.record(record)
+        self.history.append(record)
+        del self.history[:-MAX_HISTORY]
         if self.store is not None:
             try:
                 self.store.add_hand(record)  # the history profiles are built from
@@ -644,7 +678,8 @@ class Room:
             for pid, (seat, buy_in) in self.pending.items()
         ]
         return {"type": "room", "room_id": self.id, "settings": asdict(self.settings),
-                "status": self.status, "host_id": self.host_id, "seats": seats, "pending": pending}
+                "status": self.status, "host_id": self.host_id, "seats": seats, "pending": pending,
+                "bomb_next": self.bomb_next}
 
     async def _send(self, player: Player, message: dict[str, Any]) -> None:
         send = player.send
@@ -664,6 +699,10 @@ class Room:
     async def _broadcast_state(self) -> None:
         for player in list(self.players.values()):
             await self._send_state(player)
+        ledger = {"type": "ledger", **self.game.ledger_summary()}
+        if ledger != self._sent_ledger:  # chips came in or went out
+            self._sent_ledger = ledger
+            await self._broadcast(ledger)
 
     async def _broadcast(self, message: dict[str, Any]) -> None:
         for player in list(self.players.values()):

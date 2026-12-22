@@ -36,6 +36,18 @@ After a hand you folded, you see what your cards would have made with the rest o
 
 **Coach notes** (Display menu): after each hand you play, the Coach tab in Behind the scenes shows what a solid tight-aggressive player would have done at each of your decisions, from exactly what you could see, with its reasoning. Decisions where you differ are flagged. Only you get your notes.
 
+### Table extras and side games
+
+The host sets these when creating the table or later in the **Host** panel (they apply from the next hand):
+
+- **Straddle** (Game tab): the player after the big blind posts two big blinds and acts last before the flop. Raises over it must be at least another straddle. Needs three or more players.
+- **Run it twice** (Game tab): when players are all in before the river, the rest of the board is dealt twice and each run wins half the pot, if every all-in player agrees. Each player chooses in their **Display** menu ("Run it twice when I'm all in", on by default); most bots agree.
+- **Bomb pots** (Extras tab): everyone posts 1–5 big blinds and play starts on the flop. Set one every *n* hands, or press **Bomb pot next hand** in the Host panel. Bomb pots can be played as another game (e.g. PLO at a Hold'em table) and on **two boards**, where each pot is split between the best hand on each board. A 5- or 6-card PLO double board drops to fewer cards when the table is too big for one deck (5-card fits 7 players, 4-card fits 9). Bomb pots count in everyone's chips but not in the style stats bots are built from.
+- **7-2 game**: win a pot with 7-2 and show it, and everyone else dealt in pays you a bounty (2 BB by default). Win at showdown and it's automatic; win without one and you get a **Show your 7-2 to collect** button. Bots claim theirs.
+- **Nit game**: everyone holds a nit (the badge under their seat) until they win a pot. When only one player still holds one, they pay each player who won a pot that round (10 BB by default), and a new round starts.
+
+**Behind the scenes → Ledger** shows each person's buy-ins, cash-outs, chips on the table and net, plus who pays whom to settle up. It also downloads the table's hand history as text or JSON, with only what the table saw (folded cards are never included).
+
 ### Bots that play like your friends
 
 Every finished hand is saved to `server/data/tilt.db` (SQLite; set `TILT_DB` to move it). In the **Host** panel, *Bots from real players* lists everyone with saved hands; **Make bot** builds a bot from a player's measured stats once they have 20 hands. Under 300 hands it leans toward the closest standard style, since small samples are noisy. The bot then shows up in every empty seat's **+ Bot** menu, and "Surprise me" can pick it too.
@@ -82,5 +94,5 @@ cd web && npm run lint && npm run build
 - [x] Phase 2: local web table
 - [x] Phase 3: multiplayer + host controls (plus PLO, rabbit hunting, buy-in ranges and best-hand display, pulled forward)
 - [x] Phase 4: emotion + real profiles (PokerNow import waits for a sample export; plus 5/6-card PLO and display options)
-- [ ] Phase 5: customisation breadth
+- [x] Phase 5: customisation breadth (straddles, run it twice, bomb pots incl. double board, 7-2 and nit games, ledger, hand-history export; firetruck waits for the house rules)
 - [ ] Phase 6: deploy

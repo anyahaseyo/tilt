@@ -77,3 +77,15 @@ def test_measured_stats_track_a_bots_style():
     assert nit["hands"] == 300
     assert nit["vpip_pct"] < 25 < 45 < maniac["vpip_pct"]
     assert nit["pfr_pct"] < maniac["pfr_pct"]
+
+
+def test_bomb_pots_count_chips_but_not_style():
+    game = make_game({0: 1000, 1: 1000}, bomb_pot_bb=2)
+    game.start_hand(RiggedDeck({0: "AsAh", 1: "7c2d"}, "AdKs9h4c5d"), bomb_pot=True)
+    play_to_end(game)
+    record = record_from_game(game, game.last_result, "r:1")
+    assert record.bomb_pot and record.actions[0].street == "flop"
+    stats = SessionStats()
+    stats.record(record)
+    summary = stats.summary()
+    assert summary["P0"]["hands"] == 0 and summary["P0"]["net"] == 40

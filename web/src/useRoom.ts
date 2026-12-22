@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { hostToken, reconnectToken, saveReconnectToken } from "@/lib/storage";
-import type { ActionKind, CoachNotes, HandRecord, HandResult, Insights, RoomInfo, RoomSettings, SeatView, ServerMessage, Welcome } from "./types";
+import type { ActionKind, CoachNotes, HandRecord, HandResult, Insights, Ledger, RoomInfo, RoomSettings, SeatView, ServerMessage, Welcome } from "./types";
 
 export type Connection = "connecting" | "open" | "closed" | "ended";
 
@@ -20,7 +20,7 @@ const FATAL: Record<string, string> = {
  * One WebSocket to a room. Joins with the saved reconnect token (so a refresh gets the
  * same player and seat back), reconnects after drops, and keeps the latest pushed state.
  */
-export function useRoom(roomId: string, name: string, coach = false) {
+export function useRoom(roomId: string, name: string, coach = false, runTwice = true) {
   const [view, setView] = useState<SeatView | null>(null);
   const [viewAt, setViewAt] = useState(0);
   const [room, setRoom] = useState<RoomInfo | null>(null);
@@ -31,8 +31,10 @@ export function useRoom(roomId: string, name: string, coach = false) {
   const [insights, setInsights] = useState<Insights[]>([]);
   const [history, setHistory] = useState<HandRecord[]>([]);
   const [coaching, setCoaching] = useState<CoachNotes[]>([]);
+  const [ledger, setLedger] = useState<Ledger | null>(null);
   // The server forgets coach mode with the connection's player only on restart, so say it on every join.
   const coachRef = useRef(coach);
+  const runTwiceRef = useRef(runTwice);
   const socket = useRef<WebSocket | null>(null);
   const latestView = useRef<SeatView | null>(null);
 
@@ -63,6 +65,10 @@ export function useRoom(roomId: string, name: string, coach = false) {
             saveReconnectToken(roomId, msg.reconnect_token);
             setMe(msg);
             if (coachRef.current) ws.send(JSON.stringify({ type: "coach", on: true }));
+            if (!runTwiceRef.current) ws.send(JSON.stringify({ type: "run_twice", on: false }));
+            break;
+          case "ledger":
+            setLedger(msg);
             break;
           case "coach":
             setCoaching((list) => [msg, ...list.filter((c) => c.hand_id !== msg.hand_id)].slice(0, 30));
@@ -135,6 +141,12 @@ export function useRoom(roomId: string, name: string, coach = false) {
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "coach", on: coach }));
   }, [coach]);
 
+  useEffect(() => {
+    runTwiceRef.current = runTwice;
+    const ws = socket.current;
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "run_twice", on: runTwice }));
+  }, [runTwice]);
+
   const commands = {
     act: (kind: ActionKind, amount = 0) => send({ type: "action", kind, amount }),
     sit: (seat: number, buy_in?: number) => send({ type: "sit", seat, buy_in }),
@@ -150,13 +162,14 @@ export function useRoom(roomId: string, name: string, coach = false) {
     approve: (player_id: string) => send({ type: "approve", player_id }),
     deny: (player_id: string) => send({ type: "deny", player_id }),
     show: (cards: string[]) => send({ type: "show", cards }),
+    bombPot: () => send({ type: "bomb_pot" }),
   };
 
   // Only show a result for the hand still on the table.
   const shownResult = result && view && result.hand_id === view.hand_id ? result : null;
   const isHost = me !== null && room !== null && room.host_id === me.player_id;
 
-  return { view, viewAt, room, result: shownResult, me, isHost, connection, ended, insights, history, coaching, ...commands };
+  return { view, viewAt, room, result: shownResult, me, isHost, connection, ended, insights, history, coaching, ledger, ...commands };
 }
 
 export type RoomApi = ReturnType<typeof useRoom>;

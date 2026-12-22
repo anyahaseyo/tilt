@@ -1,4 +1,4 @@
-import { Bot, Brain, GraduationCap, ScrollText, Sigma } from "lucide-react";
+import { Bot, Brain, Download, GraduationCap, ScrollText, Sigma, Wallet } from "lucide-react";
 import { motion } from "motion/react";
 import { Badge } from "@/components/ui/badge";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { Card } from "./Card";
 import { CoachTab } from "./CoachNotes";
 import { describeAction } from "./poker";
-import type { BotDecision, BotProfile, CoachNotes, HandRecord, Insights, PlayerStats } from "./types";
+import type { BotDecision, BotProfile, CoachNotes, HandRecord, Insights, Ledger, PlayerStats } from "./types";
 import { useChips } from "./display";
 
 interface Props {
@@ -18,12 +18,14 @@ interface Props {
   thinkingOn: boolean;
   coaching: CoachNotes[];
   coachOn: boolean;
+  ledger: Ledger | null;
+  roomId: string;
   tab: string;
   onTabChange: (tab: string) => void;
 }
 
 /** "Behind the scenes": bot reasoning (after each hand), measured stats, and the hand log. */
-export function InsightsPanel({ open, onOpenChange, insights, history, thinkingOn, coaching, coachOn, tab, onTabChange }: Props) {
+export function InsightsPanel({ open, onOpenChange, insights, history, thinkingOn, coaching, coachOn, ledger, roomId, tab, onTabChange }: Props) {
   const latest = insights[0];
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -37,18 +39,21 @@ export function InsightsPanel({ open, onOpenChange, insights, history, thinkingO
           </SheetDescription>
         </SheetHeader>
         <Tabs value={tab} onValueChange={onTabChange} className="px-4 pb-6">
-          <TabsList className="grid w-full grid-cols-4">
+          <TabsList className="grid w-full grid-cols-5">
             <TabsTrigger value="thinking">
-              <Bot /> Bot thinking
+              <Bot /> Bots
             </TabsTrigger>
             <TabsTrigger value="stats">
               <Sigma /> Stats
             </TabsTrigger>
             <TabsTrigger value="log">
-              <ScrollText /> Hand log
+              <ScrollText /> Hands
             </TabsTrigger>
             <TabsTrigger value="coach">
               <GraduationCap /> Coach
+            </TabsTrigger>
+            <TabsTrigger value="ledger">
+              <Wallet /> Ledger
             </TabsTrigger>
           </TabsList>
 
@@ -76,6 +81,10 @@ export function InsightsPanel({ open, onOpenChange, insights, history, thinkingO
 
           <TabsContent value="coach" className="pt-2">
             <CoachTab coaching={coaching} on={coachOn} />
+          </TabsContent>
+
+          <TabsContent value="ledger" className="pt-2">
+            <LedgerTab ledger={ledger} roomId={roomId} />
           </TabsContent>
 
           <TabsContent value="log" className="space-y-3 pt-2">
@@ -327,5 +336,71 @@ function HandLog({ h }: { h: HandRecord }) {
         ))}
       </ol>
     </details>
+  );
+}
+
+/** Buy-ins, cash-outs and net per person, who pays whom, and the hand-history download. */
+function LedgerTab({ ledger, roomId }: { ledger: Ledger | null; roomId: string }) {
+  const chips = useChips();
+  const rows = [...(ledger?.players ?? [])].sort((a, b) => b.net - a.net);
+  const base = `/api/rooms/${encodeURIComponent(roomId)}/hands`;
+  return (
+    <div className="space-y-5">
+      {rows.length === 0 ? (
+        <Empty>Nobody has bought in yet.</Empty>
+      ) : (
+        <table className="w-full text-sm">
+          <thead className="text-xs text-muted-foreground">
+            <tr className="text-left">
+              <th className="py-1 font-medium">Player</th>
+              <th className="py-1 text-right font-medium">Bought in</th>
+              <th className="py-1 text-right font-medium">Cashed out</th>
+              <th className="py-1 text-right font-medium">On table</th>
+              <th className="py-1 text-right font-medium">Net</th>
+            </tr>
+          </thead>
+          <tbody className="tabular-nums">
+            {rows.map((r) => (
+              <tr key={r.name} className="border-t">
+                <td className="py-1.5">
+                  {r.name}
+                  {!r.seated && <span className="text-xs text-muted-foreground"> · left</span>}
+                </td>
+                <td className="py-1.5 text-right">{chips(r.bought_in)}</td>
+                <td className="py-1.5 text-right">{r.cashed_out ? chips(r.cashed_out) : "–"}</td>
+                <td className="py-1.5 text-right">{r.seated ? chips(r.stack) : "–"}</td>
+                <td className={cn("py-1.5 text-right font-semibold", r.net > 0 ? "text-gold" : r.net < 0 ? "text-muted-foreground" : "")}>
+                  {r.net > 0 ? "+" : ""}
+                  {chips(r.net)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {ledger && ledger.transfers.length > 0 && (
+        <section className="space-y-1.5">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">To settle up</h3>
+          {ledger.transfers.map((t, i) => (
+            <div key={i} className="rounded-lg border px-3 py-1.5 text-sm">
+              <span className="font-medium">{t.from}</span> pays <span className="font-medium">{t.to}</span>{" "}
+              <span className="font-semibold tabular-nums text-gold">{chips(t.amount)}</span>
+            </div>
+          ))}
+        </section>
+      )}
+      <section className="space-y-1.5">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Hand history</h3>
+        <p className="text-sm text-muted-foreground">Every hand at this table, with only what the table saw: folded cards are never included.</p>
+        <div className="flex gap-2">
+          <a className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm hover:bg-accent" href={`${base}?format=text`} download>
+            <Download className="size-4" /> Text
+          </a>
+          <a className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm hover:bg-accent" href={`${base}?format=json`} download>
+            <Download className="size-4" /> JSON
+          </a>
+        </div>
+      </section>
+    </div>
   );
 }

@@ -7,9 +7,12 @@ HOLE_CARDS = {"NLHE": 2, "PLO": 4, "PLO5": 5, "PLO6": 6}
 DECK_SIZE, BOARD_AND_BURNS = 52, 5 + 3
 
 
-def max_players(variant: str) -> int:
-    """How many can be dealt in before the deck runs out (PLO6: 7)."""
-    return min(9, (DECK_SIZE - BOARD_AND_BURNS) // HOLE_CARDS[variant])
+def max_players(variant: str, boards: int = 1) -> int:
+    """How many can be dealt in before the deck runs out (PLO6: 7; double-board PLO5: 7)."""
+    return min(9, (DECK_SIZE - 5 * boards - 3) // HOLE_CARDS[variant])
+
+
+MAX_BOMB_POT_BB = 5
 
 
 @dataclass
@@ -27,7 +30,14 @@ class RoomSettings:
     time_bank_s: int = 60
     allow_rebuy: bool = True
     run_it_twice: bool = False
-    bomb_pot_every_n: int = 0
+    bomb_pot_every_n: int = 0  # every nth hand is a bomb pot (0: only when the host calls one)
+    bomb_pot_bb: int = 2  # what everyone posts, in big blinds (1..5)
+    bomb_pot_double_board: bool = False  # two boards, each pot split between them
+    bomb_pot_variant: str = ""  # the game bomb pots are played in ("" = the room's variant)
+    seven_deuce: bool = False  # 7-2 game: win a pot with 7-2 (and show it) to collect a bounty
+    seven_deuce_bb: int = 2  # paid by every other player dealt in, in big blinds
+    nit_game: bool = False  # last player who hasn't won a pot pays everyone who has
+    nit_game_bb: int = 10  # paid to each winner, in big blinds
     seat_approval: bool = False
     bot_fill: bool = False
     reveal_bots: bool = False
@@ -66,10 +76,9 @@ class RoomSettings:
             raise ValueError("action_time_s must be positive and time_bank_s non-negative")
         if self.bomb_pot_every_n < 0:
             raise ValueError("bomb_pot_every_n cannot be negative")
-        # Phase 5 features: refuse rather than silently ignore.
-        if self.straddle:
-            raise ValueError("straddle is not supported yet")
-        if self.run_it_twice:
-            raise ValueError("run_it_twice is not supported yet")
-        if self.bomb_pot_every_n:
-            raise ValueError("bomb pots are not supported yet")
+        if not 1 <= self.bomb_pot_bb <= MAX_BOMB_POT_BB:
+            raise ValueError(f"bomb_pot_bb must be between 1 and {MAX_BOMB_POT_BB}")
+        if not 1 <= self.seven_deuce_bb <= 100 or not 1 <= self.nit_game_bb <= 100:
+            raise ValueError("side game amounts must be between 1 and 100 big blinds")
+        if self.bomb_pot_variant and self.bomb_pot_variant not in SUPPORTED_VARIANTS:
+            raise ValueError(f"bomb_pot_variant {self.bomb_pot_variant!r} is not supported")

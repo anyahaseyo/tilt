@@ -25,7 +25,7 @@ import { PreActions } from "./PreActions";
 import { type PreChoice, usePreAction, useTurnAlerts } from "./turn";
 import { useProfiles } from "./profiles";
 import { Table } from "./Table";
-import { buyInRange } from "./types";
+import { buyInRange, type SeatView } from "./types";
 import { useRoom } from "./useRoom";
 
 function roomFromUrl(): string | null {
@@ -64,7 +64,7 @@ export default function App() {
 
 function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave: () => void }) {
   const [prefs, setPrefs] = useState(loadPrefs);
-  const api = useRoom(roomId, name, prefs.coach);
+  const api = useRoom(roomId, name, prefs.coach, prefs.runTwice);
   const { view, room, result, connection } = api;
   const [hostOpen, setHostOpen] = useState(false);
   const [insightsOpen, setInsightsOpen] = useState(false);
@@ -89,6 +89,11 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
       },
     });
   }, [latestCoach]);
+  // Side games: say who paid whom, once per hand and payment.
+  const payNote = view?.side_payments?.length ? `${view.hand_id}|${describePayments(view)}` : null;
+  useEffect(() => {
+    if (payNote) toast(payNote.slice(payNote.indexOf("|") + 1), { duration: 6000 });
+  }, [payNote]);
   const setPref = (key: keyof DisplayPrefs, on: boolean) => {
     const next = { ...prefs, [key]: on };
     setPrefs(next);
@@ -149,6 +154,7 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
           )}
           {view && view.hand_id > 0 && <span className="text-xs text-muted-foreground">Hand #{view.hand_id}</span>}
           {room?.status === "paused" && <Badge variant="outline">Paused</Badge>}
+          {room?.bomb_next && <Badge className="bg-orange-500 text-white">Bomb pot next hand</Badge>}
           <span
             className={cn("size-2 rounded-full", connection === "open" ? "bg-primary" : "animate-pulse bg-destructive")}
             title={connection}
@@ -185,6 +191,11 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
               <DropdownMenuCheckboxItem checked={prefs.coach} onCheckedChange={(on) => setPref("coach", on === true)}>
                 Coach notes after each hand
               </DropdownMenuCheckboxItem>
+              {room?.settings.run_it_twice && (
+                <DropdownMenuCheckboxItem checked={prefs.runTwice} onCheckedChange={(on) => setPref("runTwice", on === true)}>
+                  Run it twice when I'm all in
+                </DropdownMenuCheckboxItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
           <Tooltip>
@@ -251,7 +262,14 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
         </div>
 
         <footer className="sticky bottom-0 flex flex-col items-center gap-3 pb-2 sm:flex-row sm:items-end">
-          {view && <MyHand view={view} onShow={api.show} />}
+          {view && (
+            <MyHand
+              view={view}
+              onShow={api.show}
+              sevenDeuce={room?.settings.seven_deuce ?? false}
+              won={view.my_seat !== null && (result?.won[String(view.my_seat)] ?? 0) > 0}
+            />
+          )}
           <div className="flex w-full flex-1 flex-col items-center gap-2 sm:items-end">
             <AnimatePresence>
               {!myTurn && inHand && view && (
@@ -297,6 +315,8 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
           thinkingOn={room?.settings.show_bot_thinking ?? false}
           coaching={api.coaching}
           coachOn={prefs.coach}
+          ledger={api.ledger}
+          roomId={roomId}
           tab={insightsTab}
           onTabChange={setInsightsTab}
         />
@@ -304,4 +324,22 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
       </main>
     </DisplayContext.Provider>
   );
+}
+
+/** "Ben collects the 7-2 bounty: 80 from 2 players" and the like. */
+function describePayments(view: SeatView): string {
+  const name = (seat: number) => view.players.find((p) => p.seat === seat)?.name ?? `Seat ${seat + 1}`;
+  const lines: string[] = [];
+  const seven = view.side_payments.filter((p) => p.game === "seven_deuce");
+  for (const payee of new Set(seven.map((p) => p.payee))) {
+    const mine = seven.filter((p) => p.payee === payee);
+    const total = mine.reduce((t, p) => t + p.amount, 0);
+    lines.push(`${name(payee)} collects the 7-2 bounty: ${total.toLocaleString()} from ${mine.length} player${mine.length > 1 ? "s" : ""}`);
+  }
+  const nit = view.side_payments.filter((p) => p.game === "nit");
+  if (nit.length) {
+    const who = nit.map((p) => name(p.payee)).join(", ");
+    lines.push(`${name(nit[0].payer)} was the last nit and pays ${nit[0].amount.toLocaleString()} to ${who}`);
+  }
+  return lines.join(". ");
 }
