@@ -20,13 +20,27 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173, enter your name, pick the bots and the table settings (Hold'em or PLO, blinds, buy-ins, rabbit hunting, clock), and create the table. Then:
+Open http://localhost:5173, enter your name, pick the bots and the table settings (Hold'em, or PLO with 4, 5 or 6 cards, blinds, buy-ins, rabbit hunting, clock), and create the table. Then:
 
 1. Click **Invite** to copy the room link and send it to your friends.
 2. Pick a seat and a buy-in. As host you also get the **Host** panel (start, pause, seat requests, settings) and a menu on each seat (set stack, remove), plus **+ Bot** on empty seats.
 3. Click **Deal the first hand**.
 
-**Behind the scenes** opens a panel with three tabs. *Bot thinking* shows each bot decision from the last hand: its hand strength or chance to win, the pot odds, its personality's ranges, the dice it rolled, and the reason. It appears only after the hand ends, never during it, and the host can turn it off (it also gives away who the bots are). *Stats* shows each player's measured VPIP, PFR, aggression and showdown rate, with each bot's personality targets beside its own. *Hand log* lists every hand with its actions and the cards shown at showdown.
+**Behind the scenes** opens a panel with three tabs. *Bot thinking* shows each bot decision from the last hand: its hand strength or chance to win, the pot odds, its personality's ranges, the dice it rolled, and the reason. It appears only after the hand ends, never during it, and the host can turn it off (it also gives away who the bots are). *Stats* shows each player's measured VPIP, PFR, 3-bet, aggression, c-bet and showdown rates, with each bot's personality targets beside its own, and each bot's mood: tilt, confidence, what set it off (a bad beat, a big loss, folding the best hand to a bluff) and its tells. *Hand log* lists every hand with its actions and the cards shown at showdown.
+
+**Display** holds your own preferences, kept in your browser: a four-colour deck, amounts in big blinds instead of chips, and a HUD that shows each player's VPIP / PFR / aggression and hand count under their seat.
+
+### Bots that play like your friends
+
+Every finished hand is saved to `server/data/tilt.db` (SQLite; set `TILT_DB` to move it). In the **Host** panel, *Bots from real players* lists everyone with saved hands; **Make bot** builds a bot from a player's measured stats once they have 20 hands. Under 300 hands it leans toward the closest standard style, since small samples are noisy. The bot then shows up in every empty seat's **+ Bot** menu, and "Surprise me" can pick it too.
+
+### Moods
+
+Bots tilt after a bad beat, a big lost pot or being bluffed off the best hand, and calm down a little every hand. Tilted bots play looser and wilder; confident ones a bit looser, shaken ones tighter. Each bot also corrects itself so that, when calm, it plays its profile's hand ranges. To check that over 2,000 hands:
+
+```bash
+cd server && uv run python -m app.bots.calibrate --hands 2000
+```
 
 Refreshing the page, or losing the connection, puts you back in the same seat. While you're away you aren't dealt in, and on your turn you get the action clock only (not your time bank).
 
@@ -61,6 +75,6 @@ cd web && npm run lint && npm run build
 - [x] Phase 1: engine + terminal play vs bots
 - [x] Phase 2: local web table
 - [x] Phase 3: multiplayer + host controls (plus PLO, rabbit hunting, buy-in ranges and best-hand display, pulled forward)
-- [ ] Phase 4: emotion + real profiles
+- [x] Phase 4: emotion + real profiles (PokerNow import waits for a sample export; plus 5/6-card PLO and display options)
 - [ ] Phase 5: customisation breadth
 - [ ] Phase 6: deploy

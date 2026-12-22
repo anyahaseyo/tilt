@@ -9,6 +9,7 @@ import { Card } from "./Card";
 import { useCountdown } from "./useCountdown";
 import { clamp, potSizedRaise } from "./poker";
 import type { ActionKind, SeatView } from "./types";
+import { useChips } from "./display";
 
 const QUICK_SIZES: [string, number][] = [
   ["⅓", 1 / 3],
@@ -19,6 +20,7 @@ const QUICK_SIZES: [string, number][] = [
 
 /** Shown only when it is my turn. Keyed by hand and street so the amount resets. */
 export function ActionBar({ view, viewAt, onAct }: { view: SeatView; viewAt: number; onAct: (kind: ActionKind, amount?: number) => void }) {
+  const chips = useChips();
   const legal = new Set(view.legal_actions);
   const lo = view.min_raise ?? 0;
   const hi = view.max_raise ?? 0;
@@ -91,17 +93,17 @@ export function ActionBar({ view, viewAt, onAct }: { view: SeatView; viewAt: num
           )}
           {legal.has("call") && (
             <Button variant="secondary" size="lg" onClick={() => onAct("call")}>
-              Call {view.to_call.toLocaleString()}
+              Call {chips(view.to_call)}
             </Button>
           )}
           {canSize && sized < hi && (
             <Button size="lg" onClick={() => onAct(sizeKind, sized)}>
-              {sizeKind === "raise" ? "Raise to" : "Bet"} {sized.toLocaleString()}
+              {sizeKind === "raise" ? "Raise to" : "Bet"} {chips(sized)}
             </Button>
           )}
           {legal.has("all_in") && (
             <Button size="lg" className="bg-gold text-zinc-900 hover:bg-gold/90" onClick={() => onAct("all_in")}>
-              All in {(view.max_raise ?? view.my_stack).toLocaleString()}
+              All in {chips(view.max_raise ?? view.my_stack)}
             </Button>
           )}
         </div>

@@ -14,7 +14,10 @@ import { cn } from "@/lib/utils";
 import { Card } from "./Card";
 import { ClockRing } from "./Clock";
 import { blindSeats, describeAction } from "./poker";
-import { ARCHETYPES, type HandResult, type PlayerView, type RoomInfo, type RoomSeat, type SeatView } from "./types";
+import { ARCHETYPES, type HandResult, type PlayerStats, type PlayerView, type RoomInfo, type RoomSeat, type SeatView } from "./types";
+import { useChips, useDisplay } from "./display";
+import type { SavedProfile } from "./profiles";
+import { HOLE_CARDS } from "./settings";
 
 export interface TableActions {
   onSit: (seat: number) => void;
@@ -30,6 +33,10 @@ interface Props extends TableActions {
   room: RoomInfo;
   result: HandResult | null;
   isHost: boolean;
+  /** Stats so far, by player name (for the HUD). */
+  stats?: Record<string, PlayerStats>;
+  /** Bots built from real players, offered in the add-bot menu. */
+  profiles?: SavedProfile[];
 }
 
 /** Where slot `k` (0 = bottom, clockwise) sits on the oval, in % of the table box. */
@@ -39,6 +46,7 @@ function spot(k: number, n: number, rx: number, ry: number) {
 }
 
 export function Table(props: Props) {
+  const chips = useChips();
   const { view, room, result } = props;
   const n = room.settings.max_seats;
   const players = new Map(view.players.map((p) => [p.seat, p]));
@@ -81,9 +89,9 @@ export function Table(props: Props) {
               exit={{ opacity: 0 }}
               className="rounded-full bg-black/35 px-4 py-1 text-sm font-semibold tabular-nums text-white"
             >
-              Pot {view.pot.toLocaleString()}
+              Pot {chips(view.pot)}
               {view.side_pots.length > 0 && (
-                <span className="font-normal text-white/70"> · side {view.side_pots.map((p) => p.toLocaleString()).join(", ")}</span>
+                <span className="font-normal text-white/70"> · side {view.side_pots.map((p) => chips(p)).join(", ")}</span>
               )}
             </motion.div>
           ) : null}
@@ -151,10 +159,11 @@ function WaitingMessage({ room, isHost, onStart }: { room: RoomInfo; isHost: boo
 }
 
 function Chips({ amount }: { amount: number }) {
+  const chips = useChips();
   return (
     <div className="flex items-center gap-1.5 rounded-full bg-black/45 py-0.5 pl-0.5 pr-2.5 text-xs font-semibold tabular-nums text-white shadow">
       <span className="size-4 rounded-full border-2 border-dashed border-white/80 bg-gold" />
-      {amount.toLocaleString()}
+      {chips(amount)}
     </div>
   );
 }
@@ -168,7 +177,10 @@ interface SeatPodProps extends Props {
 }
 
 function SeatPod({ view, viewAt, room, result, isHost, seat, player, roomSeat, isMe, marker, ...actions }: SeatPodProps) {
+  const chips = useChips();
+  const { hud } = useDisplay();
   const name = player?.name ?? roomSeat?.name ?? "";
+  const seen = hud ? actions.stats?.[name] : undefined;
   const status = player?.status ?? "out";
   const inHand = view.street !== "waiting";
   const acting = view.to_act === seat;
@@ -186,7 +198,7 @@ function SeatPod({ view, viewAt, room, result, isHost, seat, player, roomSeat, i
         <div className="-mb-3 flex h-11 items-end -space-x-3">
           {shown
             ? shown.map((c) => <Card key={c} card={c} size="sm" />)
-            : dealt && Array.from({ length: view.variant === "PLO" ? 4 : 2 }, (_, i) => <Card key={i} size="sm" delay={i * 0.05} />)}
+            : dealt && Array.from({ length: HOLE_CARDS[view.variant] }, (_, i) => <Card key={i} size="sm" delay={i * 0.05} />)}
         </div>
       )}
 
@@ -207,9 +219,10 @@ function SeatPod({ view, viewAt, room, result, isHost, seat, player, roomSeat, i
         <div className="min-w-0 flex-1 leading-tight">
           <div className="truncate text-xs font-medium sm:text-sm">{name}</div>
           <div className="text-xs font-semibold tabular-nums text-gold">
-            {status === "all_in" ? "ALL IN" : (player?.stack ?? 0).toLocaleString()}
+            {status === "all_in" ? "ALL IN" : chips(player?.stack ?? 0)}
           </div>
         </div>
+
         {isHost && !isMe && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -241,6 +254,14 @@ function SeatPod({ view, viewAt, room, result, isHost, seat, player, roomSeat, i
       </motion.div>
 
       <div className="mt-1 flex h-5 items-center gap-1">
+        {seen && (
+          <span
+            className="whitespace-nowrap rounded bg-black/70 px-1.5 text-[10px] leading-5 tabular-nums text-white/85"
+            title={`VPIP / PFR / aggression over ${seen.hands} hands`}
+          >
+            {pct(seen.vpip_pct)}/{pct(seen.pfr_pct)}/{seen.aggression ?? "–"} · {seen.hands}h
+          </span>
+        )}
         {marker && (
           <span
             className={cn(
@@ -276,7 +297,7 @@ function SeatPod({ view, viewAt, room, result, isHost, seat, player, roomSeat, i
             )}
           >
             {net > 0 ? "+" : ""}
-            {net.toLocaleString()}
+            {chips(net)}
             {handName && net > 0 && <span className="font-medium"> · {handName}</span>}
           </motion.div>
         )}
@@ -285,7 +306,7 @@ function SeatPod({ view, viewAt, room, result, isHost, seat, player, roomSeat, i
   );
 }
 
-function EmptySeat({ view, room, isHost, seat, onSit, onAddBot }: Props & { seat: number }) {
+function EmptySeat({ view, room, isHost, seat, onSit, onAddBot, profiles }: Props & { seat: number }) {
   const canSit = view.my_seat === null;
   const requested = room.pending.some((r) => r.seat === seat);
   if (!canSit && !isHost) {
@@ -320,6 +341,17 @@ function EmptySeat({ view, room, isHost, seat, onSit, onAddBot }: Props & { seat
                 {a.replace("_", " ")}
               </DropdownMenuItem>
             ))}
+            {profiles && profiles.length > 0 && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel className="text-xs text-muted-foreground">Inspired by real players</DropdownMenuLabel>
+                {profiles.map((p) => (
+                  <DropdownMenuItem key={p.id} onSelect={() => onAddBot(seat, `profile:${p.id}`)}>
+                    {p.name} <span className="ml-auto text-xs text-muted-foreground">{p.hands}h</span>
+                  </DropdownMenuItem>
+                ))}
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       )}
@@ -328,6 +360,7 @@ function EmptySeat({ view, room, isHost, seat, onSit, onAddBot }: Props & { seat
 }
 
 function ResultBanner({ result, names }: { result: HandResult; names: Map<number, string> }) {
+  const chips = useChips();
   return (
     <motion.div
       initial={{ opacity: 0, y: 8, scale: 0.95 }}
@@ -343,7 +376,7 @@ function ResultBanner({ result, names }: { result: HandResult; names: Map<number
         return (
           <div key={i}>
             <span className="font-semibold text-gold">{who}</span> {seats.length > 1 ? "split" : "wins"} {label} (
-            {pot.amount.toLocaleString()}){hand && <span className="text-white/75"> with {hand}</span>}
+            {chips(pot.amount)}){hand && <span className="text-white/75"> with {hand}</span>}
           </div>
         );
       })}
@@ -366,4 +399,8 @@ function ActionLog({ view, names }: { view: SeatView; names: Map<number, string>
       </AnimatePresence>
     </ol>
   );
+}
+
+function pct(v: number | null): string {
+  return v === null ? "–" : String(Math.round(v));
 }

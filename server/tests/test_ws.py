@@ -14,7 +14,7 @@ def fast_client():
     with TestClient(app) as client:
         app.state.rooms = RoomManager(
             rng=random.Random(2), bot_think_range=(0.0, 0.0), pause_between_hands_s=0.0,
-            bot_sims=30, clock_scale=0.05,
+            bot_sims=30, clock_scale=0.05, store=app.state.store,
         )
         yield client
 
@@ -32,9 +32,12 @@ def play(ws, hands: int) -> None:
         msg = ws.receive_json()
         if msg["type"] == "hand_result":
             done += 1
-        elif msg["type"] == "state" and msg["to_act"] is not None and msg["to_act"] == msg["my_seat"]:
-            kind = "call" if "call" in msg["legal_actions"] else "check"
-            ws.send_json({"type": "action", "kind": kind})
+        elif msg["type"] == "state":
+            if msg["street"] in ("complete", "waiting") and msg["my_seat"] is not None and msg["my_stack"] == 0:
+                ws.send_json({"type": "rebuy", "amount": 2000})  # calling everything busts sometimes
+            if msg["to_act"] is not None and msg["to_act"] == msg["my_seat"]:
+                kind = "call" if "call" in msg["legal_actions"] else "check"
+                ws.send_json({"type": "action", "kind": kind})
 
 
 def test_host_creates_sits_starts_and_plays():
@@ -148,3 +151,37 @@ def test_create_with_settings():
         assert bad.status_code == 400 and bad.json()["detail"]["code"] == "bad_settings"
         assert client.post("/rooms", json={"settings": {"variant": "Stud"}}).status_code == 400
         assert client.post("/rooms", json={"settings": {"rake": 1}}).status_code == 422
+
+
+def test_hands_are_stored_and_become_a_bot_profile():
+    with fast_client() as client:
+        created = client.post("/rooms", json={"bots": 2}).json()
+        with client.websocket_connect(f"/rooms/{created['room_id']}/ws") as ws:
+            ws.send_json({"type": "join", "name": "Kai", "host_token": created["host_token"]})
+            ws.send_json({"type": "sit", "seat": 0})
+            ws.send_json({"type": "start"})
+            play(ws, 25)
+        players = {p["name"]: p["hands"] for p in client.get("/players").json()}
+        assert players["Kai"] >= 25
+
+        too_few = client.post("/profiles", json={"player": "Nobody"})
+        assert too_few.status_code == 400 and too_few.json()["detail"]["code"] == "too_few_hands"
+        profile = client.post("/profiles", json={"player": "Kai"}).json()
+        assert profile["name"] == "like Kai" and profile["based_on"] == "Kai" and profile["hands"] >= 25
+        # Kai calls everything, so the profile is loose and passive.
+        assert profile["style"]["vpip_pct"] > 40 and profile["style"]["pfr_pct"] < 15
+        assert [p["id"] for p in client.get("/profiles").json()] == [profile["id"]]
+
+        # A host can seat a bot built from that profile.
+        created = client.post("/rooms", json={"bots": 0}).json()
+        with client.websocket_connect(f"/rooms/{created['room_id']}/ws") as ws:
+            ws.send_json({"type": "join", "name": "Host", "host_token": created["host_token"]})
+            ws.send_json({"type": "add_bot", "seat": 3, "profile_id": f"profile:{profile['id']}"})
+            receive_until(ws, "room", lambda m: any(s["seat"] == 3 for s in m["seats"]))
+            ws.send_json({"type": "add_bot", "seat": 4, "profile_id": "profile:999"})
+            assert receive_until(ws, "error")["code"] == "bad_profile"
+        room = app.state.rooms.get(created["room_id"])
+        assert room.seats[3].personality.name == "like Kai"
+
+        assert client.delete(f"/profiles/{profile['id']}").json() == {"deleted": True}
+        assert client.delete(f"/profiles/{profile['id']}").status_code == 404

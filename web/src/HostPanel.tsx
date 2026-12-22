@@ -4,13 +4,25 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { PlayerBots } from "./PlayerBots";
+import type { ProfilesApi } from "./profiles";
 import { settingsErrors } from "./settings";
 import { SettingsForm } from "./SettingsForm";
 import type { RoomSettings } from "./types";
 import type { RoomApi } from "./useRoom";
 
 /** The host's side panel: game controls, seat requests and the room settings. */
-export function HostPanel({ api, open, onOpenChange }: { api: RoomApi; open: boolean; onOpenChange: (open: boolean) => void }) {
+export function HostPanel({
+  api,
+  profiles,
+  open,
+  onOpenChange,
+}: {
+  api: RoomApi;
+  profiles: ProfilesApi;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const room = api.room;
   if (!room) return null;
   return (
@@ -70,6 +82,8 @@ export function HostPanel({ api, open, onOpenChange }: { api: RoomApi; open: boo
           <Separator />
           {/* Keyed on the server's settings so an outside change resets the draft. */}
           <SettingsEditor key={JSON.stringify(room.settings)} api={api} current={room.settings} seatsTaken={room.seats.length} />
+          <Separator />
+          <PlayerBots api={profiles} open={open} />
         </div>
       </SheetContent>
     </Sheet>

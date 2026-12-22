@@ -16,7 +16,8 @@ _INT = {c: Card.new(c) for c in FULL_DECK}
 DEFAULT_SIMS = 1500
 
 
-# An Omaha sim ranks 60 two-card/three-card combinations per player, so PLO runs fewer.
+# An Omaha sim ranks every two-hole-card, three-board-card combination per player (60
+# with four cards, 150 with six), so PLO runs fewer: a fifth as many with four cards.
 PLO_SIM_DIVISOR = 5
 
 
@@ -34,9 +35,10 @@ def estimate_equity(
     if opponents <= 0:
         return 1.0
     n = len(hole)
-    omaha = n == 4
+    omaha = n >= 4
     if omaha:
-        sims = max(20, sims // PLO_SIM_DIVISOR)
+        pairs = n * (n - 1) // 2  # 6, 10 or 15
+        sims = max(20, sims * 6 // (PLO_SIM_DIVISOR * pairs))
     mine = [_INT[c] for c in hole]
     known = [_INT[c] for c in board]
     used = set(hole) | set(board)

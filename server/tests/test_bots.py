@@ -187,9 +187,10 @@ def test_plo_equity():
     assert 0.6 <= eq <= 0.75  # double-suited AAKK vs a random PLO hand
 
 
-def test_decide_is_legal_in_plo():
+@pytest.mark.parametrize("variant", ["PLO", "PLO5", "PLO6"])
+def test_decide_is_legal_in_plo(variant):
     rng = random.Random(8)
-    game = make_game({s: 2000 for s in range(5)}, variant="PLO")
+    game = make_game({s: 2000 for s in range(5)}, variant=variant, max_seats=6)
     personalities = list(ARCHETYPES.values())
     for hand in range(60):
         for seat, ts in game.seats.items():

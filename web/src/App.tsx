@@ -1,18 +1,27 @@
-import { Armchair, Brain, Link2, LogOut, Settings2 } from "lucide-react";
+import { Armchair, Brain, Eye, Link2, LogOut, Settings2 } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Toaster } from "@/components/ui/sonner";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { savedName } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import { ActionBar, MyHand } from "./ActionBar";
 import { AmountDialog, type AmountRequest } from "./AmountDialog";
+import { DisplayContext, type DisplayPrefs, loadPrefs, savePrefs } from "./display";
 import { HostPanel } from "./HostPanel";
 import { InsightsPanel } from "./InsightsPanel";
 import { JoinScreen, Lobby } from "./Lobby";
+import { useProfiles } from "./profiles";
 import { Table } from "./Table";
 import { buyInRange } from "./types";
 import { useRoom } from "./useRoom";
@@ -57,6 +66,13 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
   const [hostOpen, setHostOpen] = useState(false);
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [amount, setAmount] = useState<AmountRequest | null>(null);
+  const [prefs, setPrefs] = useState(loadPrefs);
+  const profiles = useProfiles();
+  const setPref = (key: keyof DisplayPrefs, on: boolean) => {
+    const next = { ...prefs, [key]: on };
+    setPrefs(next);
+    savePrefs(next);
+  };
 
   if (api.ended) {
     return (
@@ -98,136 +114,159 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
   };
 
   return (
-    <main className="mx-auto flex min-h-full max-w-6xl flex-col gap-2 p-2 sm:p-4">
-      <header className="flex flex-wrap items-center gap-2">
-        <span className="mr-1 text-xl font-black tracking-tight">
-          T<span className="inline-block -rotate-12 text-gold">i</span>lt
-        </span>
-        {view && (
-          <Badge variant="secondary" className="tabular-nums">
-            {view.variant === "PLO" ? "PLO" : "NLHE"} · {view.small_blind}/{view.big_blind}
-          </Badge>
-        )}
-        {view && view.hand_id > 0 && <span className="text-xs text-muted-foreground">Hand #{view.hand_id}</span>}
-        {room?.status === "paused" && <Badge variant="outline">Paused</Badge>}
-        <span
-          className={cn("size-2 rounded-full", connection === "open" ? "bg-primary" : "animate-pulse bg-destructive")}
-          title={connection}
-        />
-        <div className="flex-1" />
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button size="sm" variant="secondary" onClick={() => setInsightsOpen(true)} aria-label="Behind the scenes">
-              <Brain /> <span className="hidden sm:inline">Behind the scenes</span>
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Bot reasoning, stats and the hand log</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button size="sm" variant="secondary" onClick={copyLink} aria-label="Invite">
-              <Link2 /> <span className="hidden sm:inline">Invite</span>
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Copy the room link</TooltipContent>
-        </Tooltip>
-        {api.isHost && (
-          <Button size="sm" variant="secondary" onClick={() => setHostOpen(true)} className="relative" aria-label="Host">
-            <Settings2 /> <span className="hidden sm:inline">Host</span>
-            {room && room.pending.length > 0 && (
-              <span className="absolute -right-1 -top-1 grid size-4 place-items-center rounded-full bg-gold text-[10px] font-bold text-zinc-900">
-                {room.pending.length}
-              </span>
-            )}
-          </Button>
-        )}
-        {seated && (
-          <Button size="sm" variant="ghost" onClick={api.stand} aria-label="Stand up">
-            <Armchair /> <span className="hidden sm:inline">Stand up</span>
-          </Button>
-        )}
-        <Button size="sm" variant="ghost" onClick={onLeave} aria-label="leave the room">
-          <LogOut />
-        </Button>
-      </header>
-
-      {connection === "closed" && (
-        <p className="text-center text-sm text-destructive">Connection lost. Reconnecting…</p>
-      )}
-
-      <div className="flex flex-1 items-center">
-        {view && room ? (
-          <Table
-            view={view}
-            viewAt={api.viewAt}
-            room={room}
-            result={result}
-            isHost={api.isHost}
-            onSit={sit}
-            onAddBot={api.addBot}
-            onKick={api.kick}
-            onStart={api.start}
-            onSetStack={(seat, who, stack) =>
-              setAmount({
-                title: `Set ${who}'s stack`,
-                description: "Takes effect between hands.",
-                min: 0,
-                max: 1_000_000_000,
-                initial: stack,
-                confirm: "Set stack",
-                onConfirm: (n) => api.setStack(seat, n),
-              })
-            }
+    <DisplayContext.Provider value={{ prefs, bigBlind: view?.big_blind ?? room?.settings.big_blind ?? 0 }}>
+      <main className="mx-auto flex min-h-full max-w-6xl flex-col gap-2 p-2 sm:p-4">
+        <header className="flex flex-wrap items-center gap-2">
+          <span className="mr-1 text-xl font-black tracking-tight">
+            T<span className="inline-block -rotate-12 text-gold">i</span>lt
+          </span>
+          {view && (
+            <Badge variant="secondary" className="tabular-nums">
+              {view.variant} · {view.small_blind}/{view.big_blind}
+            </Badge>
+          )}
+          {view && view.hand_id > 0 && <span className="text-xs text-muted-foreground">Hand #{view.hand_id}</span>}
+          {room?.status === "paused" && <Badge variant="outline">Paused</Badge>}
+          <span
+            className={cn("size-2 rounded-full", connection === "open" ? "bg-primary" : "animate-pulse bg-destructive")}
+            title={connection}
           />
-        ) : (
-          <p className="w-full text-center text-muted-foreground">Finding your table…</p>
-        )}
-      </div>
-
-      <footer className="sticky bottom-0 flex flex-col items-center gap-3 pb-2 sm:flex-row sm:items-end">
-        {view && <MyHand view={view} />}
-        <div className="flex w-full flex-1 flex-col items-center gap-2 sm:items-end">
-          <AnimatePresence>
-            {myTurn && view && (
-              <ActionBar
-                key={`${view.hand_id}-${view.street}-${view.action_log_this_hand.length}`}
-                view={view}
-                viewAt={api.viewAt}
-                onAct={api.act}
-              />
-            )}
-          </AnimatePresence>
-          {canTopUp && view && (
-            <Button
-              variant={view.my_stack === 0 ? "default" : "secondary"}
-              onClick={() =>
-                setAmount({
-                  title: view.my_stack === 0 ? "Rebuy" : "Top up",
-                  description: `You have ${view.my_stack.toLocaleString()}. You can hold up to ${hi.toLocaleString()}.`,
-                  min: 1,
-                  max: hi - view.my_stack,
-                  initial: Math.max(1, Math.min(hi, room!.settings.starting_stack) - view.my_stack),
-                  confirm: "Add chips",
-                  onConfirm: api.rebuy,
-                })
-              }
-            >
-              {view.my_stack === 0 ? "Rebuy" : "Top up"}
+          <div className="flex-1" />
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button size="sm" variant="secondary" onClick={() => setInsightsOpen(true)} aria-label="Behind the scenes">
+                <Brain /> <span className="hidden sm:inline">Behind the scenes</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Bot reasoning, stats and the hand log</TooltipContent>
+          </Tooltip>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm" variant="secondary" aria-label="Display">
+                <Eye /> <span className="hidden sm:inline">Display</span>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuLabel>Just for you</DropdownMenuLabel>
+              <DropdownMenuCheckboxItem checked={prefs.fourColor} onCheckedChange={(on) => setPref("fourColor", on === true)}>
+                Four-colour deck
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem checked={prefs.bigBlinds} onCheckedChange={(on) => setPref("bigBlinds", on === true)}>
+                Amounts in big blinds
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem checked={prefs.hud} onCheckedChange={(on) => setPref("hud", on === true)}>
+                Player stats (HUD)
+              </DropdownMenuCheckboxItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button size="sm" variant="secondary" onClick={copyLink} aria-label="Invite">
+                <Link2 /> <span className="hidden sm:inline">Invite</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Copy the room link</TooltipContent>
+          </Tooltip>
+          {api.isHost && (
+            <Button size="sm" variant="secondary" onClick={() => setHostOpen(true)} className="relative" aria-label="Host">
+              <Settings2 /> <span className="hidden sm:inline">Host</span>
+              {room && room.pending.length > 0 && (
+                <span className="absolute -right-1 -top-1 grid size-4 place-items-center rounded-full bg-gold text-[10px] font-bold text-zinc-900">
+                  {room.pending.length}
+                </span>
+              )}
             </Button>
           )}
-          {!seated && view && <p className="text-sm text-muted-foreground">You're watching. Pick an open seat to play.</p>}
-        </div>
-      </footer>
+          {seated && (
+            <Button size="sm" variant="ghost" onClick={api.stand} aria-label="Stand up">
+              <Armchair /> <span className="hidden sm:inline">Stand up</span>
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" onClick={onLeave} aria-label="leave the room">
+            <LogOut />
+          </Button>
+        </header>
 
-      <HostPanel api={api} open={hostOpen} onOpenChange={setHostOpen} />
-      <InsightsPanel
-        open={insightsOpen}
-        onOpenChange={setInsightsOpen}
-        insights={api.insights}
-        history={api.history}
-        thinkingOn={room?.settings.show_bot_thinking ?? false}
-      />
-      <AmountDialog request={amount} onClose={() => setAmount(null)} />
-    </main>
+        {connection === "closed" && (
+          <p className="text-center text-sm text-destructive">Connection lost. Reconnecting…</p>
+        )}
+
+        <div className="flex flex-1 items-center">
+          {view && room ? (
+            <Table
+              view={view}
+              viewAt={api.viewAt}
+              room={room}
+              result={result}
+              isHost={api.isHost}
+              onSit={sit}
+              onAddBot={api.addBot}
+              stats={api.insights[0]?.stats}
+              profiles={profiles.profiles}
+              onKick={api.kick}
+              onStart={api.start}
+              onSetStack={(seat, who, stack) =>
+                setAmount({
+                  title: `Set ${who}'s stack`,
+                  description: "Takes effect between hands.",
+                  min: 0,
+                  max: 1_000_000_000,
+                  initial: stack,
+                  confirm: "Set stack",
+                  onConfirm: (n) => api.setStack(seat, n),
+                })
+              }
+            />
+          ) : (
+            <p className="w-full text-center text-muted-foreground">Finding your table…</p>
+          )}
+        </div>
+
+        <footer className="sticky bottom-0 flex flex-col items-center gap-3 pb-2 sm:flex-row sm:items-end">
+          {view && <MyHand view={view} />}
+          <div className="flex w-full flex-1 flex-col items-center gap-2 sm:items-end">
+            <AnimatePresence>
+              {myTurn && view && (
+                <ActionBar
+                  key={`${view.hand_id}-${view.street}-${view.action_log_this_hand.length}`}
+                  view={view}
+                  viewAt={api.viewAt}
+                  onAct={api.act}
+                />
+              )}
+            </AnimatePresence>
+            {canTopUp && view && (
+              <Button
+                variant={view.my_stack === 0 ? "default" : "secondary"}
+                onClick={() =>
+                  setAmount({
+                    title: view.my_stack === 0 ? "Rebuy" : "Top up",
+                    description: `You have ${view.my_stack.toLocaleString()}. You can hold up to ${hi.toLocaleString()}.`,
+                    min: 1,
+                    max: hi - view.my_stack,
+                    initial: Math.max(1, Math.min(hi, room!.settings.starting_stack) - view.my_stack),
+                    confirm: "Add chips",
+                    onConfirm: api.rebuy,
+                  })
+                }
+              >
+                {view.my_stack === 0 ? "Rebuy" : "Top up"}
+              </Button>
+            )}
+            {!seated && view && <p className="text-sm text-muted-foreground">You're watching. Pick an open seat to play.</p>}
+          </div>
+        </footer>
+
+        <HostPanel api={api} profiles={profiles} open={hostOpen} onOpenChange={setHostOpen} />
+        <InsightsPanel
+          open={insightsOpen}
+          onOpenChange={setInsightsOpen}
+          insights={api.insights}
+          history={api.history}
+          thinkingOn={room?.settings.show_bot_thinking ?? false}
+        />
+        <AmountDialog request={amount} onClose={() => setAmount(null)} />
+      </main>
+    </DisplayContext.Provider>
   );
 }

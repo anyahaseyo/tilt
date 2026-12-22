@@ -10,6 +10,7 @@ from typing import Protocol
 
 from app.bots.decide import decide
 from app.bots.equity import DEFAULT_SIMS
+from app.bots.mood import Mood
 from app.bots.personality import Personality
 from app.engine.cards import Deck
 from app.engine.game import Game
@@ -22,7 +23,7 @@ class Seat(Protocol):
     async def act(self, view: SeatView) -> Action: ...
 
 
-# Spec 7.3 step 5: base 1-4 s plus jitter. (Time tells come in Phase 4.)
+# Spec 7.3 step 5: base 1-4 s plus jitter, then scaled by the bot's time tell.
 THINK_RANGE_S = (1.0, 4.0)
 THINK_JITTER_S = 0.3
 THINK_FLOOR_S = 0.5  # jitter never makes a bot act instantly
@@ -52,13 +53,34 @@ class BotSeat:
         # A separate stream, so turning delays on or off doesn't change decisions.
         self._think_rng = random.Random(rng.random())
         self.last_trace: dict = {}  # why the last action was chosen (released after the hand)
+        self.mood = Mood()
 
     async def act(self, view: SeatView) -> Action:
+        self.last_trace = {}
+        action = decide(view, self.personality, self.rng, mood=self.mood, sims=self.sims, trace=self.last_trace)
         delay = think_time(self._think_rng, self.think_range)
+        delay *= time_tell(self.personality, self.last_trace.get("strength"), self.last_trace)
         if delay:
             await asyncio.sleep(delay)
-        self.last_trace = {}
-        return decide(view, self.personality, self.rng, sims=self.sims, trace=self.last_trace)
+        return action
+
+    def observe(self, view: SeatView, result: HandResult) -> None:
+        """The hand is over: update mood and calibration from this bot's own view."""
+        self.mood.observe(view, result, self.personality)
+
+
+def time_tell(p: Personality, strength: float | None, trace: dict) -> float:
+    """Step 5's think-time tell: fast with monsters or air, slow with marginal hands."""
+    tell = p.tells.get("time", 0.0)
+    if not tell or strength is None:
+        return 1.0
+    if strength >= 0.85 or strength <= 0.2:
+        trace["tell"] = trace.get("tell") or "acted fast (very strong or very weak)"
+        return 1 - 0.6 * tell
+    if 0.4 <= strength <= 0.65:
+        trace["tell"] = trace.get("tell") or "took its time (a marginal hand)"
+        return 1 + 0.8 * tell
+    return 1.0
 
 
 async def play_hand(
@@ -76,5 +98,14 @@ async def play_hand(
         game.act(seat, action)
         if on_action:
             on_action(seat, action)
-    assert game.last_result is not None
-    return game.last_result
+    result = game.last_result
+    assert result is not None
+    notify_hand_over(game, seats, result)
+    return result
+
+
+def notify_hand_over(game: Game, seats: Mapping[int, Seat], result: HandResult) -> None:
+    """Let each bot dealt into the hand learn from it, through its own view only."""
+    for seat, s in seats.items():
+        if isinstance(s, BotSeat) and seat in result.net:
+            s.observe(game.view_for_seat(seat), result)
