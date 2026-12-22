@@ -1,4 +1,4 @@
-import type { RoomSettings } from "./types";
+import type { RoomSettings, Variant } from "./types";
 
 export const DEFAULT_SETTINGS: RoomSettings = {
   variant: "NLHE",
@@ -19,6 +19,10 @@ export const DEFAULT_SETTINGS: RoomSettings = {
 };
 
 /** What is wrong with these settings, by field, mirroring the server's checks. */
+/** Hole cards per variant, and how many players one deck can deal in (server: max_players). */
+export const HOLE_CARDS: Record<Variant, number> = { NLHE: 2, PLO: 4, PLO5: 5, PLO6: 6 };
+export const maxSeats = (v: Variant) => Math.min(9, Math.floor((52 - 8) / HOLE_CARDS[v]));
+
 export function settingsErrors(s: RoomSettings): Partial<Record<keyof RoomSettings, string>> {
   const errors: Partial<Record<keyof RoomSettings, string>> = {};
   if (!(s.small_blind > 0)) errors.small_blind = "Must be at least 1";

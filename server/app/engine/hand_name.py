@@ -39,7 +39,7 @@ def best_hand(hole: tuple[str, ...] | list[str], board: tuple[str, ...] | list[s
     hole, board = list(hole), list(board)
     if not hole:
         return None
-    omaha = len(hole) == 4
+    omaha = len(hole) >= 4  # every PLO variant plays exactly two hole cards
     if len(board) < 3:
         # No five-card hand yet: describe the cards there are (Omaha plays two of its own).
         return _describe(_best_partial(hole, omaha))

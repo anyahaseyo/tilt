@@ -25,7 +25,15 @@ from .types import (
 )
 
 STREETS = ("preflop", "flop", "turn", "river")
-VARIANTS = {"NLHE": NoLimitTexasHoldem, "PLO": PotLimitOmahaHoldem}
+class PotLimitOmaha5(PotLimitOmahaHoldem):
+    hole_dealing_count = 5
+
+
+class PotLimitOmaha6(PotLimitOmahaHoldem):
+    hole_dealing_count = 6
+
+
+VARIANTS = {"NLHE": NoLimitTexasHoldem, "PLO": PotLimitOmahaHoldem, "PLO5": PotLimitOmaha5, "PLO6": PotLimitOmaha6}
 
 AUTOMATIONS = (
     Automation.ANTE_POSTING,
@@ -197,6 +205,10 @@ class Game:
         street = STREETS[state.street_index]
         legal = self._legal(state)
         kind = ActionKind(action.kind)
+        # For bet sizing stats: the pot (with bets in front) and the bet to match, before acting.
+        pot_before = state.total_pot_amount
+        facing = max(state.bets)
+        mine = state.bets[state.actor_index]
         if kind not in legal.kinds:
             raise IllegalAction(f"{kind} is not legal now; legal: {[str(k) for k in legal.kinds]}")
 
@@ -225,7 +237,11 @@ class Game:
             amount = 0
             state.fold()
 
-        hand.log.append(LoggedAction(street, seat, kind, amount))
+        fraction = None
+        if kind in (ActionKind.BET, ActionKind.RAISE, ActionKind.ALL_IN) and amount > facing:
+            # The raise on top of the bet faced, as a share of the pot after calling it.
+            fraction = round((amount - facing) / max(1, pot_before + facing - mine), 2)
+        hand.log.append(LoggedAction(street, seat, kind, amount, fraction))
         self._advance()
 
     # ---- views ----

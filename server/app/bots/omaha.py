@@ -1,12 +1,14 @@
 """PLO helpers for bots: a preflop hand score, and Omaha hand evaluation with treys.
 
-The 169-hand hold'em chart doesn't apply to four-card hands, so preflop strength is a
-simple points score (pairs, suitedness, connectedness, high cards), turned into a
-percentile against a fixed, seeded sample of random hands.
+The 169-hand hold'em chart doesn't apply to Omaha hands (four, five or six cards), so
+preflop strength is a simple points score (pairs, suitedness, connectedness, high
+cards), turned into a percentile against a fixed, seeded sample of random hands of the
+same size.
 """
 
 import bisect
 import random
+from functools import cache
 from itertools import combinations
 
 from treys import Evaluator
@@ -20,7 +22,7 @@ _SAMPLE_SIZE = 20_000
 def plo_score(cards: tuple[str, ...] | list[str]) -> float:
     """Higher is better. Rewards pairs, two-card suits (aces most), and connected ranks."""
     ranks = sorted((RANK_VALUE[c[0]] for c in cards), reverse=True)
-    score = sum(ranks) / 4  # high cards
+    score = sum(sorted(ranks, reverse=True)[:4]) / 4  # high cards (the best four)
 
     counts = {r: ranks.count(r) for r in set(ranks)}
     for rank, n in counts.items():
@@ -37,7 +39,7 @@ def plo_score(cards: tuple[str, ...] | list[str]) -> float:
             score += 4 + max(suited) / 3 + (3 if 14 in suited else 0)
         elif len(suited) == 3:
             score += 2
-        elif len(suited) == 4:
+        elif len(suited) >= 4:
             score -= 4
 
     distinct = sorted(set(ranks), reverse=True)
@@ -48,22 +50,22 @@ def plo_score(cards: tuple[str, ...] | list[str]) -> float:
     return score
 
 
-def _sample_scores() -> list[float]:
+@cache
+def _sample_scores(n: int) -> list[float]:
     rng = random.Random(4)  # fixed: the same distribution every run
-    return sorted(plo_score(rng.sample(FULL_DECK, 4)) for _ in range(_SAMPLE_SIZE))
-
-
-_SCORES = _sample_scores()
+    return sorted(plo_score(rng.sample(FULL_DECK, n)) for _ in range(_SAMPLE_SIZE))
 
 
 def plo_percentile(cards: tuple[str, ...] | list[str]) -> float:
-    """Share of random PLO hands at least as strong. Like the hold'em chart: 0 is best."""
-    better_or_equal = _SAMPLE_SIZE - bisect.bisect_left(_SCORES, plo_score(cards))
+    """Share of random hands of the same size at least as strong. Like the hold'em chart:
+    0 is best."""
+    scores = _sample_scores(len(cards))
+    better_or_equal = _SAMPLE_SIZE - bisect.bisect_left(scores, plo_score(cards))
     return max(1, better_or_equal) / _SAMPLE_SIZE
 
 
 _EVALUATOR = Evaluator()
-_HOLE_PAIRS = list(combinations(range(4), 2))
+_HOLE_PAIRS = {n: list(combinations(range(n), 2)) for n in (4, 5, 6)}
 _BOARD_TRIPLES = {n: list(combinations(range(n), 3)) for n in (3, 4, 5)}
 
 
@@ -71,7 +73,7 @@ def omaha_rank(hole: list[int], board: list[int]) -> int:
     """Best Omaha hand (exactly two hole cards and three board cards). Lower is better."""
     best = 10**9
     evaluate = _EVALUATOR.evaluate
-    for a, b in _HOLE_PAIRS:
+    for a, b in _HOLE_PAIRS[len(hole)]:
         pair = [hole[a], hole[b]]
         for i, j, k in _BOARD_TRIPLES[len(board)]:
             rank = evaluate([board[i], board[j], board[k]], pair)

@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
+import { useChips, useDisplay } from "./display";
 
 export interface AmountRequest {
   title: string;
@@ -34,6 +35,8 @@ export function AmountDialog({ request, onClose }: { request: AmountRequest | nu
 }
 
 function AmountBody({ request: r, onClose }: { request: AmountRequest; onClose: () => void }) {
+  const chips = useChips();
+  const display = useDisplay();
   const [amount, setAmount] = useState(r.initial);
   const valid = Number.isInteger(amount) && amount >= r.min && amount <= r.max;
   const fixed = r.min === r.max;
@@ -52,7 +55,7 @@ function AmountBody({ request: r, onClose }: { request: AmountRequest; onClose: 
         {r.description && <DialogDescription>{r.description}</DialogDescription>}
       </DialogHeader>
       {fixed ? (
-        <p className="text-center text-3xl font-bold tabular-nums text-gold">{r.min.toLocaleString()}</p>
+        <p className="text-center text-3xl font-bold tabular-nums text-gold">{chips(r.min)}</p>
       ) : (
         <div className="space-y-4">
           <Input
@@ -67,8 +70,9 @@ function AmountBody({ request: r, onClose }: { request: AmountRequest; onClose: 
           />
           <Slider min={r.min} max={r.max} step={1} value={[amount]} onValueChange={([v]) => setAmount(v)} aria-label="amount slider" />
           <div className="flex justify-between text-xs tabular-nums text-muted-foreground">
-            <span>{r.min.toLocaleString()}</span>
-            <span>{r.max.toLocaleString()}</span>
+            <span>{chips(r.min)}</span>
+            {display.bigBlinds && <span className="text-foreground">{chips(amount)}</span>}
+            <span>{chips(r.max)}</span>
           </div>
         </div>
       )}

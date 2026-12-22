@@ -7,7 +7,7 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import { settingsErrors } from "./settings";
+import { maxSeats, settingsErrors } from "./settings";
 import type { RoomSettings, Variant } from "./types";
 
 // Stakes presets: a 100 big blind starting stack, buy-ins from 40 to 200 big blinds.
@@ -22,6 +22,8 @@ const STAKES: [string, number, number][] = [
 const VARIANTS: { id: Variant; name: string; blurb: string }[] = [
   { id: "NLHE", name: "No-Limit Hold'em", blurb: "Two hole cards. Bet any amount up to your stack." },
   { id: "PLO", name: "Pot-Limit Omaha", blurb: "Four hole cards, use exactly two. Raises capped at the pot." },
+  { id: "PLO5", name: "5-Card PLO", blurb: "Five hole cards, still use exactly two. Up to 8 players." },
+  { id: "PLO6", name: "6-Card PLO", blurb: "Six hole cards, still use exactly two. Up to 7 players." },
 ];
 
 interface Props {
@@ -59,7 +61,7 @@ export function SettingsForm({ value: s, onChange, minSeats = 2 }: Props) {
             <button
               key={v.id}
               type="button"
-              onClick={() => set("variant", v.id)}
+              onClick={() => onChange({ ...s, variant: v.id, max_seats: Math.min(s.max_seats, maxSeats(v.id)) })}
               aria-pressed={s.variant === v.id}
               className={cn(
                 "relative rounded-lg border p-4 text-left transition-colors hover:bg-accent/40",
@@ -159,7 +161,7 @@ export function SettingsForm({ value: s, onChange, minSeats = 2 }: Props) {
           </div>
           <Slider
             min={2}
-            max={9}
+            max={maxSeats(s.variant)}
             step={1}
             value={[s.max_seats]}
             onValueChange={([v]) => set("max_seats", Math.max(v, minSeats))}

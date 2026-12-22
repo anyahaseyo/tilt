@@ -63,6 +63,7 @@ class LoggedAction:
     seat: int
     kind: ActionKind
     amount: int
+    pot_fraction: float | None = None  # a bet or raise's size as a share of the pot
 
 
 @dataclass(frozen=True)
@@ -78,7 +79,7 @@ class PlayerView:
 @dataclass(frozen=True)
 class SeatView:
     hand_id: int
-    variant: str  # "NLHE" or "PLO"; tells clients how many hole cards to draw
+    variant: str  # "NLHE", "PLO", "PLO5" or "PLO6"; tells clients how many hole cards to draw
     street: str  # "preflop", "flop", "turn", "river", "complete" (until the next deal), or "waiting" (before the first hand)
     board: tuple[str, ...]
     pot: int  # everything in the middle, including this street's bets

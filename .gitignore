@@ -13,3 +13,6 @@ dist/
 *.sqlite
 *.db
 .DS_Store
+
+# Local hand histories and bot profiles
+server/data/

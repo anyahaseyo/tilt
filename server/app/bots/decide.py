@@ -1,6 +1,7 @@
-"""The bot decision function (spec §7.3), without mood for now.
+"""The bot decision function (spec §7.3).
 
-decide() sees only the bot's SeatView, like any human seat (CLAUDE.md rule 3).
+decide() sees only the bot's SeatView, like any human seat (CLAUDE.md rule 3), plus the
+bot's own mood and calibration (app/bots/mood.py).
 """
 
 import random
@@ -8,6 +9,7 @@ import random
 from app.engine.types import Action, ActionKind, SeatView
 
 from .equity import DEFAULT_SIMS, estimate_equity
+from .mood import Calibration, Mood
 from .personality import Personality
 from .omaha import plo_percentile
 from .preflop import percentile
@@ -20,19 +22,27 @@ def decide(
     view: SeatView,
     personality: Personality,
     rng: random.Random,
-    mood: object | None = None,  # Phase 4: mood modifiers are applied here
+    mood: Mood | None = None,
     sims: int = DEFAULT_SIMS,
     trace: dict | None = None,
 ) -> Action:
     """Pick an action. If `trace` is given, it is filled with the numbers behind the
-    choice and a plain-English reason (for the after-the-hand insights panel)."""
+    choice and a plain-English reason (for the after-the-hand insights panel), and a
+    "strength" 0..1 that the think-time tell uses."""
     if not view.legal_actions:
         raise ValueError("decide() called when the bot has no action")
     t = trace if trace is not None else {}
+    p = personality
+    calibration = Calibration()
+    if mood is not None:
+        p = mood.apply(personality)  # step 6: mood modifies every stat first
+        calibration = mood.calibration
+        t["tilt"] = round(mood.tilt, 2)
+        t["confidence"] = round(mood.confidence, 2)
     if view.street == "preflop":
-        action = _preflop(view, personality, rng, t)
+        action = _preflop(view, p, rng, t, calibration)
     else:
-        action = _postflop(view, personality, rng, sims, t)
+        action = _postflop(view, p, rng, sims, t)
     final = legalize(view, action)
     if final != action:
         t["adjusted"] = f"wanted {action.kind.value}, legal move was {final.kind.value}"
@@ -42,17 +52,18 @@ def decide(
 # ---- preflop (step 1) ----
 
 
-def _preflop(view: SeatView, p: Personality, rng: random.Random, t: dict) -> Action:
+def _preflop(view: SeatView, p: Personality, rng: random.Random, t: dict, cal: Calibration) -> Action:
     bb = view.big_blind
     cards = view.my_hole_cards
-    pct = plo_percentile(cards) if len(cards) == 4 else percentile(cards)
+    pct = plo_percentile(cards) if len(cards) >= 4 else percentile(cards)
+    t["strength"] = round(1 - pct, 3)
     pos = _position_factor(view)
-    vpip = _clamp01(p.vpip * pos)
-    pfr = min(vpip, _clamp01(p.pfr * pos))
-    three = min(pfr, _clamp01(p.three_bet * pos))
+    # Thresholds as hand percentiles, shifted by the bot's calibration offsets.
+    vpip = _clamp01(p.vpip * pos + cal.vpip_offset)
+    pfr = min(vpip, _clamp01(p.pfr * pos + cal.pfr_offset))
+    three = min(vpip, _clamp01(p.three_bet * pos + cal.pfr_offset))
     log = [a for a in view.action_log_this_hand if a.street == "preflop"]
     raises = [a for a in log if a.kind in RAISES]
-    committed_share = view.to_call / max(1, view.my_stack)
     t.update(
         hand_top_pct=round(pct * 100, 1),
         position_factor=round(pos, 2),
@@ -67,7 +78,11 @@ def _preflop(view: SeatView, p: Personality, rng: random.Random, t: dict) -> Act
         if pct <= pfr:
             limpers = sum(1 for a in log if a.kind is ActionKind.CALL)
             t["reason"] = f"{top}, inside its {pfr:.0%} raising range: open-raise"
-            return _raise(view, round(bb * (rng.choice((2.5, 3.0)) + limpers)))
+            size = rng.choice((2.5, 3.0))
+            if pct <= 0.05 and _tell(p, "sizing", rng):  # a sizing tell: big hands, big opens
+                size += 1.0
+                t["tell"] = "opened bigger with a premium hand"
+            return _raise(view, round(bb * (size + limpers)))
         if pct <= vpip:
             t["reason"] = f"{top}, inside its {vpip:.0%} playing range but not its raising range: limp"
             return Action.call() if view.to_call else Action.check()
@@ -84,11 +99,10 @@ def _preflop(view: SeatView, p: Personality, rng: random.Random, t: dict) -> Act
         if pct <= vpip and rng.random() < p.bluff_rate * 0.3:
             t["reason"] = f"{top}, playable, and its bluff roll hit: light 3-bet"
             return _raise(view, round(last_to * mult))
-        call_cut = three * 1.5 if committed_share > 0.4 else vpip * 0.75
-        if pct <= call_cut:
-            t["reason"] = f"{top}, inside its {call_cut:.0%} calling range: call"
+        if pct <= vpip:
+            t["reason"] = f"{top}, inside its {vpip:.0%} playing range: call"
             return Action.call()
-        t["reason"] = f"{top}, outside its {call_cut:.0%} calling range: fold"
+        t["reason"] = f"{top}, outside its {vpip:.0%} playing range: fold"
         return _passive(view)
 
     # facing a 3-bet or more
@@ -124,6 +138,7 @@ def _postflop(view: SeatView, p: Personality, rng: random.Random, sims: int, t: 
     me = view.my_seat
     opponents = sum(1 for pl in view.players if pl.seat != me and pl.status in ("active", "all_in"))
     equity = estimate_equity(view.my_hole_cards, view.board, min(opponents, 5), rng, sims)
+    t["strength"] = round(equity, 3)
     strong_cut = max(0.45, 0.70 - 0.08 * (opponents - 1))
     fair_share = 1 / (opponents + 1)
     aggr = p.aggression / (1 + p.aggression)
@@ -161,7 +176,7 @@ def _postflop(view: SeatView, p: Personality, rng: random.Random, sims: int, t: 
             go = roll(bluff, "bluff chance")
             why = f"{eq}, weak"
         t["reason"] = f"{why}: {'bet' if go else 'check'}"
-        return _bet(view, p, rng) if go else Action.check()
+        return _bet(view, p, rng, equity, strong_cut, t) if go else Action.check()
 
     pot_odds = view.to_call / (view.pot + view.to_call)
     t["pot_odds_pct"] = round(pot_odds * 100, 1)
@@ -172,7 +187,7 @@ def _postflop(view: SeatView, p: Personality, rng: random.Random, sims: int, t: 
     if equity >= strong_cut:
         if roll(aggr * (0.8 if equity >= 0.85 else 0.5), "raise chance"):
             t["reason"] = f"{eq}, strong (needs {strong_cut:.0%}): raise for value"
-            return _bet(view, p, rng)
+            return _bet(view, p, rng, equity, strong_cut, t)
         t["reason"] = f"{eq}, strong but chose to slow-play: call"
         return Action.call()
     if equity >= pot_odds:
@@ -183,7 +198,7 @@ def _postflop(view: SeatView, p: Personality, rng: random.Random, sims: int, t: 
         return Action.call()
     if roll(bluff * 0.4, "bluff-raise chance"):
         t["reason"] = f"{eq}, below the {pot_odds:.0%} pot odds, so bluff-raise"
-        return _bet(view, p, rng)
+        return _bet(view, p, rng, equity, strong_cut, t)
     stickiness = p.wtsd * 0.5 * (equity / pot_odds)
     if roll(stickiness, "stubborn-call chance"):
         t["reason"] = f"{eq}, below the {pot_odds:.0%} pot odds, but calls anyway"
@@ -192,10 +207,20 @@ def _postflop(view: SeatView, p: Personality, rng: random.Random, sims: int, t: 
     return Action.fold()
 
 
-def _bet(view: SeatView, p: Personality, rng: random.Random) -> Action:
-    """Bet or raise by a pot fraction sampled from the personality's sizing weights."""
-    fractions = list(p.sizing)
+def _bet(view: SeatView, p: Personality, rng: random.Random, equity: float, strong: float, t: dict) -> Action:
+    """Bet or raise by a pot fraction sampled from the personality's sizing weights.
+
+    With a sizing tell (step 4), strong hands sometimes take the biggest size and weak
+    ones (bluffs) the smallest: a pattern an observant player can pick up."""
+    fractions = sorted(p.sizing)
     frac = rng.choices(fractions, weights=[p.sizing[f] for f in fractions])[0]
+    if len(fractions) > 1 and _tell(p, "sizing", rng):
+        if equity >= strong:
+            frac = fractions[-1]
+            t["tell"] = "sized up with a strong hand"
+        elif equity < 0.35:
+            frac = fractions[0]
+            t["tell"] = "sized down with a weak hand"
     current = max(pl.bet_this_street for pl in view.players)
     return _raise(view, round(current + frac * (view.pot + view.to_call)))
 
@@ -239,6 +264,12 @@ def _scary(board: tuple[str, ...]) -> bool:
     flushy = max(suits.count(s) for s in set(suits)) >= 3
     straighty = any(ranks[i + 2] - ranks[i] <= 4 for i in range(len(ranks) - 2))
     return paired or flushy or straighty
+
+
+def _tell(p: Personality, kind: str, rng: random.Random) -> bool:
+    """Whether a tell shows this time. Draws from rng only for bots that have the tell."""
+    strength = p.tells.get(kind, 0.0)
+    return strength > 0 and rng.random() < strength
 
 
 def _clamp01(x: float) -> float:

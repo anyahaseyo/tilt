@@ -1,6 +1,7 @@
 import { motion } from "motion/react";
 import { cn } from "@/lib/utils";
-import { isRed, rankLabel, suitSymbol } from "./poker";
+import { suitColor, useDisplay } from "./display";
+import { rankLabel, suitSymbol } from "./poker";
 
 const SIZES = {
   sm: "h-11 w-8 text-sm rounded-md",
@@ -21,6 +22,7 @@ interface Props {
 /** A playing card that flips face up when dealt. No `card` means face down. */
 export function Card({ card, size = "md", dim, glow, delay = 0 }: Props) {
   const box = SIZES[size];
+  const { fourColor } = useDisplay();
   if (!card) {
     return (
       <motion.div
@@ -41,7 +43,7 @@ export function Card({ card, size = "md", dim, glow, delay = 0 }: Props) {
       className={cn(
         box,
         "relative flex select-none flex-col items-center justify-center bg-white font-bold leading-none shadow-md",
-        isRed(card) ? "text-red-600" : "text-zinc-900",
+        suitColor(card, fourColor),
         glow && "ring-2 ring-gold shadow-[0_0_18px_var(--gold)]",
         dim && "grayscale",
       )}

@@ -3,7 +3,7 @@
 export type ActionKind = "fold" | "check" | "call" | "bet" | "raise" | "all_in";
 export type Street = "waiting" | "preflop" | "flop" | "turn" | "river" | "complete";
 export type PlayerStatus = "active" | "folded" | "all_in" | "out";
-export type Variant = "NLHE" | "PLO";
+export type Variant = "NLHE" | "PLO" | "PLO5" | "PLO6";
 
 export interface PlayerView {
   seat: number;
@@ -144,6 +144,10 @@ export interface BotDecision {
   pot_odds_pct?: number;
   strong_pct?: number;
   opponents?: number;
+  /** The bot's mood when it acted, and any tell it showed. */
+  tilt?: number;
+  confidence?: number;
+  tell?: string;
 }
 
 export interface PlayerStats {
@@ -153,6 +157,11 @@ export interface PlayerStats {
   aggression: number | null;
   wtsd_pct: number | null;
   won_pct: number | null;
+  three_bet_pct: number | null;
+  cbet_pct: number | null;
+  fold_to_cbet_pct: number | null;
+  wsd_pct: number | null;
+  bb_per_100: number | null;
   net: number;
 }
 
@@ -163,6 +172,10 @@ export interface BotProfile {
   aggression: number;
   bluff_pct: number;
   cbet_pct: number;
+  tilt_sensitivity: number;
+  tells: Record<string, number>;
+  mood: { tilt: number; confidence: number; events: string[] };
+  calibration: { vpip_offset: number; pfr_offset: number; hands: number };
 }
 
 export interface Insights {

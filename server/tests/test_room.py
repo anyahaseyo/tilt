@@ -107,7 +107,9 @@ async def autoplay(room, player, client, hands: int, choose=call_or_check) -> li
         if msg["type"] == "hand_result":
             results.append(msg)
         elif msg["type"] == "state":
-            if msg["street"] in ("complete", "waiting") and msg["my_stack"] == 0 and player.seat is not None:
+            seat = player.seat
+            # Check the live stack: a queued state message can predate an earlier rebuy.
+            if seat is not None and room.game.seats[seat].stack + room._queued.rebuys.get(seat, 0) == 0:
                 await room.handle_rebuy(player, 2000)
             if msg["to_act"] is not None and msg["to_act"] == player.seat:
                 kind = choose(msg)

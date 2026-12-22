@@ -35,6 +35,7 @@ web/src/
 - pokerkit's own hole/board dealing uses an unseeded shuffle, so `Game` deals every card from our seeded `Deck` (or a `RiggedDeck` in tests).
 - `state.can_fold()` is True even when checking is free (it only warns). `Game` doesn't offer fold then.
 - Once everyone else is all in, pokerkit won't let a player raise, so `all_in` isn't legal there; only call or fold.
+- PLO with 5 or 6 cards is `PotLimitOmahaHoldem` with `hole_dealing_count` overridden. One deck deals at most (52 − 5 board − 3 burns) // hole cards players, so `max_seats` is capped per variant.
 
 ## Working style
 - Work one phase at a time (phases are in `docs/SPEC.md` §9). Stop at the phase's acceptance criteria.

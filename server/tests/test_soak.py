@@ -43,6 +43,8 @@ def test_thousand_bot_hands_six_handed():
         (9, {"starting_stack": 400}),  # short stacks force many all-ins
         (6, {"variant": "PLO"}),
         (4, {"variant": "PLO", "starting_stack": 300, "rabbit_hunting": True}),
+        (8, {"variant": "PLO5", "max_seats": 8}),
+        (7, {"variant": "PLO6", "max_seats": 7, "rabbit_hunting": True}),
     ],
 )
 def test_bot_hands_other_table_sizes(players, settings):

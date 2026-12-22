@@ -2,8 +2,14 @@
 
 from dataclasses import dataclass
 
-SUPPORTED_VARIANTS = ("NLHE", "PLO")
-HOLE_CARDS = {"NLHE": 2, "PLO": 4}
+SUPPORTED_VARIANTS = ("NLHE", "PLO", "PLO5", "PLO6")
+HOLE_CARDS = {"NLHE": 2, "PLO": 4, "PLO5": 5, "PLO6": 6}
+DECK_SIZE, BOARD_AND_BURNS = 52, 5 + 3
+
+
+def max_players(variant: str) -> int:
+    """How many can be dealt in before the deck runs out (PLO6: 7)."""
+    return min(9, (DECK_SIZE - BOARD_AND_BURNS) // HOLE_CARDS[variant])
 
 
 @dataclass
@@ -54,8 +60,8 @@ class RoomSettings:
         lo, hi = self.buy_in_range()
         if not lo <= self.starting_stack <= hi:
             raise ValueError("starting_stack must be between min_buy_in and max_buy_in")
-        if not 2 <= self.max_seats <= 9:
-            raise ValueError("max_seats must be between 2 and 9")
+        if not 2 <= self.max_seats <= max_players(self.variant):
+            raise ValueError(f"max_seats must be between 2 and {max_players(self.variant)} for {self.variant}")
         if self.action_time_s <= 0 or self.time_bank_s < 0:
             raise ValueError("action_time_s must be positive and time_bank_s non-negative")
         if self.bomb_pot_every_n < 0:

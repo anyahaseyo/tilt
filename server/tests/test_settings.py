@@ -24,7 +24,8 @@ def test_defaults_match_spec():
         {"max_seats": 1},
         {"max_seats": 10},
         {"action_time_s": 0},
-        {"variant": "PLO5"},
+        {"variant": "PLO8"},
+        {"variant": "PLO6", "max_seats": 8},  # 8 x 6 cards + board and burns > 52
         {"min_buy_in": 3000},  # above the starting stack
         {"max_buy_in": 1000},  # below the starting stack
         {"straddle": True},
@@ -71,3 +72,4 @@ def test_buy_in_range_defaults_to_the_starting_stack():
 def test_hole_cards_by_variant():
     assert RoomSettings().hole_cards == 2
     assert RoomSettings(variant="PLO").hole_cards == 4
+    assert RoomSettings(variant="PLO6", max_seats=7).hole_cards == 6

@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { Card } from "./Card";
 import { describeAction } from "./poker";
 import type { BotDecision, BotProfile, HandRecord, Insights, PlayerStats } from "./types";
+import { useChips } from "./display";
 
 interface Props {
   open: boolean;
@@ -88,7 +89,8 @@ const KIND_TONE: Record<string, string> = {
 };
 
 function DecisionCard({ d, profile }: { d: BotDecision; profile?: BotProfile }) {
-  const amount = d.action.kind === "bet" || d.action.kind === "raise" ? ` ${d.action.amount.toLocaleString()}` : "";
+  const chips = useChips();
+  const amount = d.action.kind === "bet" || d.action.kind === "raise" ? ` ${chips(d.action.amount)}` : "";
   return (
     <motion.div initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} className="space-y-2 rounded-lg border bg-card p-3">
       <div className="flex items-center gap-2 text-sm">
@@ -119,6 +121,10 @@ function DecisionCard({ d, profile }: { d: BotDecision; profile?: BotProfile }) 
         <p className="text-xs text-muted-foreground">Dice: {d.rolls.join(" · ")}</p>
       )}
       {d.adjusted && <p className="text-xs text-muted-foreground">Adjusted: {d.adjusted}</p>}
+      {d.tilt !== undefined && d.tilt >= 0.1 && (
+        <p className="text-xs text-destructive">Playing on tilt ({Math.round(d.tilt * 100)}%): looser and wilder than its profile.</p>
+      )}
+      {d.tell && <p className="text-xs text-gold">Tell: {d.tell}</p>}
     </motion.div>
   );
 }
@@ -150,6 +156,7 @@ function Meter({ label, value, mark }: { label: string; value: number; mark?: nu
 }
 
 function StatsTable({ stats, bots }: { stats: Record<string, PlayerStats>; bots: Record<string, BotProfile> }) {
+  const chips = useChips();
   const rows = Object.entries(stats).sort((a, b) => b[1].net - a[1].net);
   const pct = (v: number | null) => (v === null ? "–" : `${Math.round(v)}%`);
   return (
@@ -158,7 +165,7 @@ function StatsTable({ stats, bots }: { stats: Record<string, PlayerStats>; bots:
         <table className="w-full text-sm tabular-nums">
           <thead className="bg-secondary/60 text-xs text-muted-foreground">
             <tr>
-              {["Player", "Hands", "VPIP", "PFR", "AF", "WTSD", "Net"].map((h) => (
+              {["Player", "Hands", "VPIP", "PFR", "3-bet", "AF", "C-bet", "WTSD", "W$SD", "Net"].map((h) => (
                 <th key={h} className={cn("px-2 py-2 font-medium", h === "Player" ? "text-left" : "text-right")}>
                   {h}
                 </th>
@@ -183,14 +190,20 @@ function StatsTable({ stats, bots }: { stats: Record<string, PlayerStats>; bots:
                     {pct(s.pfr_pct)}
                     {bot && <Target v={bot.pfr_pct} />}
                   </td>
+                  <td className="px-2 text-right">{pct(s.three_bet_pct)}</td>
                   <td className="px-2 text-right">
                     {s.aggression ?? "–"}
                     {bot && <Target v={bot.aggression} raw />}
                   </td>
+                  <td className="px-2 text-right">
+                    {pct(s.cbet_pct)}
+                    {bot && <Target v={bot.cbet_pct} />}
+                  </td>
                   <td className="px-2 text-right">{pct(s.wtsd_pct)}</td>
+                  <td className="px-2 text-right">{pct(s.wsd_pct)}</td>
                   <td className={cn("px-2 text-right font-semibold", s.net > 0 ? "text-primary" : s.net < 0 ? "text-destructive" : "")}>
                     {s.net > 0 ? "+" : ""}
-                    {s.net.toLocaleString()}
+                    {chips(s.net)}
                   </td>
                 </tr>
               );
@@ -199,11 +212,68 @@ function StatsTable({ stats, bots }: { stats: Record<string, PlayerStats>; bots:
         </table>
       </div>
       <p className="text-xs text-muted-foreground">
-        VPIP: how often a player puts money in before the flop. PFR: how often they raise before the flop. AF: bets and
-        raises per call after the flop. WTSD: how often they go to showdown after seeing a flop. Small numbers under a
-        bot's stat are what its personality aims for; they converge over many hands.
+        VPIP: how often a player puts money in before the flop. PFR: how often they raise before the flop. 3-bet: how
+        often they re-raise a single raise. AF: bets and raises per call after the flop. C-bet: how often the preflop
+        raiser bets the flop. WTSD: how often they go to showdown after seeing a flop; W$SD: how often they win there.
+        Small numbers under a bot's stat are what its personality aims for; they converge over many hands.
       </p>
+      {Object.keys(bots).length > 0 && <Moods bots={bots} />}
     </div>
+  );
+}
+
+/** Each bot's mood after the last hand: what moved it, and how it is steering itself. */
+function Moods({ bots }: { bots: Record<string, BotProfile> }) {
+  return (
+    <section className="space-y-2">
+      <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Bot moods</h3>
+      {Object.entries(bots).map(([name, b]) => (
+        <div key={name} className="space-y-1.5 rounded-lg border bg-card p-3 text-sm">
+          <div className="flex items-center gap-2">
+            <span className="font-semibold">{name}</span>
+            <Badge variant="outline" className="capitalize">
+              {b.style.replace("_", " ")}
+            </Badge>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <Bar label="tilt" value={b.mood.tilt} tone="bg-destructive" />
+            <Bar label="confidence" value={b.mood.confidence} signed tone="bg-primary" />
+            <Fact label="tilts" value={b.tilt_sensitivity >= 0.6 ? "easily" : b.tilt_sensitivity >= 0.3 ? "sometimes" : "rarely"} />
+            {Object.entries(b.tells)
+              .filter(([, v]) => v >= 0.3)
+              .map(([k]) => (
+                <Fact key={k} label="tell" value={k === "time" ? "think time" : "bet size"} />
+              ))}
+          </div>
+          {b.mood.events.length > 0 && <p className="text-xs text-destructive">{b.mood.events.join(" · ")}</p>}
+          <p className="text-xs text-muted-foreground">
+            Self-correcting after {b.calibration.hands} hands: plays {signed(b.calibration.vpip_offset)} hands,{" "}
+            raises {signed(b.calibration.pfr_offset)} to stay on its profile.
+          </p>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function signed(offset: number): string {
+  const pts = Math.round(offset * 100);
+  return pts === 0 ? "as charted" : `${pts > 0 ? "+" : ""}${pts} pts`;
+}
+
+/** A 0..1 (or −1..1 when signed) value as a small bar. */
+function Bar({ label, value, tone, signed: isSigned }: { label: string; value: number; tone: string; signed?: boolean }) {
+  const left = isSigned ? Math.min(50, 50 + value * 50) : 0;
+  const width = isSigned ? Math.abs(value) * 50 : value * 100;
+  return (
+    <span className="flex items-center gap-2 rounded-md bg-secondary px-2 py-0.5 text-xs">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="relative h-1.5 w-16 overflow-hidden rounded-full bg-black/40">
+        {isSigned && <span className="absolute inset-y-0 left-1/2 w-px bg-white/30" />}
+        <motion.span className={cn("absolute inset-y-0 rounded-full", tone)} initial={{ width: 0 }} animate={{ width: `${width}%`, left: `${left}%` }} />
+      </span>
+      {value.toFixed(2)}
+    </span>
   );
 }
 
@@ -212,11 +282,12 @@ function Target({ v, raw }: { v: number; raw?: boolean }) {
 }
 
 function HandLog({ h }: { h: HandRecord }) {
+  const chips = useChips();
   const winners = Object.entries(h.result.won)
-    .filter(([, chips]) => chips > 0)
-    .map(([seat, chips]) => {
+    .filter(([, won]) => won > 0)
+    .map(([seat, won]) => {
       const hand = h.result.hand_names[seat];
-      return `${h.names[Number(seat)] ?? `Seat ${seat}`} won ${chips.toLocaleString()}${hand ? ` with ${hand}` : ""}`;
+      return `${h.names[Number(seat)] ?? `Seat ${seat}`} won ${chips(won)}${hand ? ` with ${hand}` : ""}`;
     });
   return (
     <details className="group rounded-lg border bg-card p-3">

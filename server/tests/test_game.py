@@ -325,6 +325,26 @@ def test_plo_side_pots_and_chips_conserved():
         assert game.total_chips() == before
 
 
+@pytest.mark.parametrize("variant, cards, seats", [("PLO5", 5, 8), ("PLO6", 6, 7)])
+def test_five_and_six_card_plo_deal_a_full_table(variant, cards, seats):
+    game = make_game({s: 1000 for s in range(seats)}, variant=variant, max_seats=seats)
+    game.start_hand()
+    dealt = [c for s in range(seats) for c in game.view_for_seat(s).my_hole_cards]
+    assert len(dealt) == len(set(dealt)) == cards * seats
+    play_to_end(game)
+    assert len(game.last_result.board) == 5 and sum(game.last_result.net.values()) == 0
+
+
+def test_six_card_plo_still_plays_exactly_two_hole_cards():
+    # Seat 0 holds four spades with four on board, but only two hole cards play: still
+    # a flush, beaten by seat 1's straight flush using two of its six.
+    game = make_game({0: 1000, 1: 1000}, variant="PLO6", max_seats=2)
+    game.start_hand(RiggedDeck({0: "AsKsQsJs2c3c", 1: "8s6s4d4h5d5h"}, "7s9sTs2d3d"))
+    play_to_end(game)
+    assert game.last_result.won == {1: 40}
+    assert game.last_result.hand_names[1].startswith("Straight Flush")
+
+
 # ---- rabbit hunting ----
 
 

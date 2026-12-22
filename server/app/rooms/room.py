@@ -19,12 +19,14 @@ from typing import Any
 from app.bots.decide import legalize
 from app.bots.equity import DEFAULT_SIMS
 from app.bots.personality import ARCHETYPES, random_personality
+from app.data.hands import record_from_game
 from app.data.stats import SessionStats
+from app.data.store import Store
 from app.engine.game import Game
 from app.engine.settings import RoomSettings
 from app.engine.types import Action, ActionKind, HandResult, IllegalAction, SeatView
 
-from .seats import THINK_RANGE_S, BotSeat, Seat
+from .seats import THINK_RANGE_S, BotSeat, Seat, notify_hand_over
 
 log = logging.getLogger(__name__)
 
@@ -138,6 +140,7 @@ class Room:
         bot_sims: int = DEFAULT_SIMS,
         clock_scale: float = 1.0,  # real seconds per settings second (tests shrink it)
         now: Callable[[], float] = time.monotonic,
+        store: Store | None = None,  # where finished hands are saved (None: not saved)
     ) -> None:
         self.id = room_id
         self.settings = settings
@@ -150,6 +153,7 @@ class Room:
         self.pause_between_hands_s = pause_between_hands_s
         self.bot_sims = bot_sims
         self.clock_scale = clock_scale
+        self.store = store
         self.now = now
 
         self.players: dict[str, Player] = {}
@@ -331,10 +335,18 @@ class Room:
     async def add_bot(self, seat: int, profile: str = "random") -> None:
         self._check_free(seat)
         bot_rng = random.Random(self.rng.random())
+        saved = self.store.profiles() if self.store is not None else []
         if profile == "random":
-            personality = random_personality(bot_rng)
+            # Any archetype (jittered) or any saved profile, equally likely.
+            pick = bot_rng.randrange(len(ARCHETYPES) + len(saved)) if saved else 0
+            personality = random_personality(bot_rng) if pick < len(ARCHETYPES) else saved[pick - len(ARCHETYPES)]["personality"]
         elif profile in ARCHETYPES:
             personality = ARCHETYPES[profile]
+        elif profile.startswith("profile:") and profile[8:].isdigit() and self.store is not None:
+            found = self.store.profile(int(profile[8:]))
+            if found is None:
+                raise RoomError("bad_profile", "that saved profile no longer exists")
+            personality = found["personality"]
         else:
             raise RoomError("bad_profile", f"unknown profile {profile!r}")
         used = {s.name for s in self.seats.values()}
@@ -483,6 +495,7 @@ class Room:
                 self.game.act(seat, legalize(view, Action.fold()))
         result = self.game.last_result
         assert result is not None
+        notify_hand_over(self.game, self.seats, result)
         await self._broadcast_state()  # the finished hand, including its last action
         await self._broadcast({"type": "hand_result", **result.to_dict()})
         await self._broadcast(self._insights(result, decisions))
@@ -530,15 +543,19 @@ class Room:
         }
 
     def _insights(self, result: HandResult, decisions: list[dict[str, Any]]) -> dict[str, Any]:
-        public = self.game.view_for_seat(None)  # the finished hand, as anyone may see it
-        dealt = {p.seat: p.name for p in public.players if p.status != "out"}
-        self.stats.record(dealt, public.action_log_this_hand, result)
+        record = record_from_game(self.game, result, f"{self.id}-{result.hand_id}")
+        self.stats.record(record)
+        if self.store is not None:
+            try:
+                self.store.add_hand(record)  # the history profiles are built from
+            except Exception:  # a storage problem must not stop the game
+                log.exception("could not save hand %s", record.hand_id)
         show = self.settings.show_bot_thinking
         bots = {}
         if show:
             for s in self.seats.values():
                 if isinstance(s, BotSeat):
-                    p = s.personality
+                    p, mood = s.personality, s.mood
                     bots[s.name] = {
                         "style": p.name,
                         "vpip_pct": round(p.vpip * 100, 1),
@@ -546,6 +563,18 @@ class Room:
                         "aggression": round(p.aggression, 2),
                         "bluff_pct": round(p.bluff_rate * 100, 1),
                         "cbet_pct": round(p.cbet * 100, 1),
+                        "tilt_sensitivity": round(p.tilt_sensitivity, 2),
+                        "tells": {k: round(v, 2) for k, v in p.tells.items()},
+                        "mood": {
+                            "tilt": round(mood.tilt, 2),
+                            "confidence": round(mood.confidence, 2),
+                            "events": mood.last_events,
+                        },
+                        "calibration": {
+                            "vpip_offset": round(mood.calibration.vpip_offset, 3),
+                            "pfr_offset": round(mood.calibration.pfr_offset, 3),
+                            "hands": mood.calibration.hands,
+                        },
                     }
         return {
             "type": "insights",
