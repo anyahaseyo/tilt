@@ -107,3 +107,44 @@ def test_nit_round_drops_players_who_leave_and_ends_when_turned_off():
     game.settings.nit_game = False
     play_hand_won_by(game, 2)
     assert game.view_for_seat(0).nit_holders == () and not game.view_for_seat(0).side_payments
+
+
+# ---- firetruck ----
+
+
+def test_three_wins_in_a_row_collects_the_firetruck_bounty():
+    game = make_game({s: 1000 for s in range(3)}, firetruck=True, firetruck_bb=2)
+    play_hand_won_by(game, 1)
+    play_hand_won_by(game, 1)
+    assert game.view_for_seat(0).win_streaks == {1: 2} and not game.view_for_seat(0).side_payments
+    before = {s: ts.stack for s, ts in game.seats.items()}
+    play_hand_won_by(game, 1)
+    view = game.view_for_seat(0)
+    assert [(p.game, p.payer, p.payee, p.amount) for p in view.side_payments] == [
+        ("firetruck", 0, 1, 40), ("firetruck", 2, 1, 40)]
+    net = game.last_result.net
+    assert game.seats[1].stack == before[1] + net[1] + 80
+    assert view.win_streaks == {}  # the count starts again
+    assert game.total_chips() == 3000
+
+
+def test_losing_a_hand_breaks_the_streak_but_sitting_out_does_not():
+    game = make_game({s: 1000 for s in range(3)}, firetruck=True)
+    play_hand_won_by(game, 1)
+    play_hand_won_by(game, 1)
+    play_hand_won_by(game, 2)
+    assert game.view_for_seat(0).win_streaks == {2: 1}
+    play_hand_won_by(game, 2)
+    game.set_sitting_out(2, True)
+    play_hand_won_by(game, 0)
+    game.set_sitting_out(2, False)
+    assert game.view_for_seat(0).win_streaks == {0: 1, 2: 2}
+    play_hand_won_by(game, 2)
+    assert {p.payer for p in game.view_for_seat(0).side_payments if p.game == "firetruck"} == {0, 1}
+
+
+def test_firetruck_off_keeps_no_streaks():
+    game = make_game({s: 1000 for s in range(3)})
+    for _ in range(3):
+        play_hand_won_by(game, 1)
+    assert game.view_for_seat(0).win_streaks == {} and not game.view_for_seat(0).side_payments

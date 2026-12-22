@@ -73,11 +73,13 @@ export interface SeatView {
   side_payments: SidePayment[];
   /** Nit game: seats that haven't won a pot this round. */
   nit_holders: number[];
+  /** Firetruck: pots won in a row, by seat. */
+  win_streaks: Record<string, number>;
   clock: Clock | null;
 }
 
 export interface SidePayment {
-  game: "seven_deuce" | "nit";
+  game: "seven_deuce" | "nit" | "firetruck";
   payer: number;
   payee: number;
   amount: number;
@@ -131,6 +133,8 @@ export interface RoomSettings {
   seven_deuce_bb: number;
   nit_game: boolean;
   nit_game_bb: number;
+  firetruck: boolean;
+  firetruck_bb: number;
 }
 
 export type RoomStatus = "waiting" | "running" | "paused";

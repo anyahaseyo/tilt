@@ -86,6 +86,7 @@ class _Hand:
     shown_by_choice: dict[int, tuple[str, ...]] = field(default_factory=dict)
     seven_deuce: int = 0  # the 7-2 bounty each other player pays (0: off)
     nit_bounty: int = 0  # what the last nit pays each winner (0: nit game off)
+    firetruck: int = 0  # what everyone pays a player on their third win in a row (0: off)
     side_payments: list[SidePayment] = field(default_factory=list)
 
 
@@ -138,6 +139,7 @@ class Game:
         self._last_hand: _Hand | None = None  # shown as "complete" until the next deal
         self.last_result: HandResult | None = None
         self.nit_round: _NitRound | None = None
+        self.win_streaks: dict[int, int] = {}  # firetruck: pots won in a row, by seat
         self.ledger: dict[str, LedgerLine] = {}
 
     # ---- table management (between hands) ----
@@ -161,6 +163,7 @@ class Game:
         self._require_not_in_hand(seat)
         self._ledger(seat).cashed_out += self.seats[seat].stack
         del self.seats[seat]
+        self.win_streaks.pop(seat, None)
         if self.nit_round is not None:  # a player who leaves is out of the nit game
             self.nit_round.holders.discard(seat)
             self.nit_round.seen.discard(seat)
@@ -300,6 +303,7 @@ class Game:
             rabbit_hunting=s.rabbit_hunting,
             seven_deuce=s.seven_deuce_bb * s.big_blind if s.seven_deuce else 0,
             nit_bounty=s.nit_game_bb * s.big_blind if s.nit_game else 0,
+            firetruck=s.firetruck_bb * s.big_blind if s.firetruck else 0,
         )
         self.last_result = None
         self._advance()
@@ -434,6 +438,7 @@ class Game:
             bomb_pot=hand.bomb_pot,
             side_payments=tuple(hand.side_payments),
             nit_holders=tuple(sorted(self.nit_round.holders)) if self.nit_round else (),
+            win_streaks={s: n for s, n in self.win_streaks.items() if n},
             run_twice=self.settings.run_it_twice,
             my_folded_hand=folded_hand,
             my_fold_verdict=verdict,
@@ -603,6 +608,7 @@ class Game:
         for seat in winners:
             if hand.seven_deuce and is_seven_deuce(shown.get(seat, ())):
                 self._pay_seven_deuce(hand, seat)
+        self._settle_firetruck(hand, winners)
         if not hand.nit_bounty:
             self.nit_round = None  # the nit game is off: any round in play is dropped
             return
@@ -624,6 +630,20 @@ class Game:
             self.nit_round = None
         elif not r.holders:  # everyone left won at once: nobody pays
             self.nit_round = None
+
+    def _settle_firetruck(self, hand: _Hand, winners: list[int]) -> None:
+        """Three pots won in a row (hands dealt in; sitting out doesn't break it) pays a bounty."""
+        if not hand.firetruck:
+            self.win_streaks.clear()
+            return
+        for seat in hand.order:
+            self.win_streaks[seat] = self.win_streaks.get(seat, 0) + 1 if seat in winners else 0
+        for seat in winners:
+            if self.win_streaks[seat] >= 3:
+                for payer in hand.order:
+                    if payer != seat:
+                        self._pay(hand, "firetruck", payer, seat, hand.firetruck)
+                self.win_streaks[seat] = 0  # paid: the count starts again
 
     def _pay_seven_deuce(self, hand: _Hand, winner: int) -> None:
         if any(p.game == "seven_deuce" and p.payee == winner for p in hand.side_payments):

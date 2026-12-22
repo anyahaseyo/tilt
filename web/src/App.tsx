@@ -336,6 +336,11 @@ function describePayments(view: SeatView): string {
     const total = mine.reduce((t, p) => t + p.amount, 0);
     lines.push(`${name(payee)} collects the 7-2 bounty: ${total.toLocaleString()} from ${mine.length} player${mine.length > 1 ? "s" : ""}`);
   }
+  const truck = view.side_payments.filter((p) => p.game === "firetruck");
+  for (const payee of new Set(truck.map((p) => p.payee))) {
+    const total = truck.filter((p) => p.payee === payee).reduce((t, p) => t + p.amount, 0);
+    lines.push(`Firetruck! ${name(payee)} won three in a row and collects ${total.toLocaleString()}`);
+  }
   const nit = view.side_payments.filter((p) => p.game === "nit");
   if (nit.length) {
     const who = nit.map((p) => name(p.payee)).join(", ");

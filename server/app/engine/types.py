@@ -70,7 +70,7 @@ class LoggedAction:
 class SidePayment:
     """Chips moved between hands by a side game."""
 
-    game: str  # "seven_deuce" or "nit"
+    game: str  # "seven_deuce", "nit" or "firetruck"
     payer: int
     payee: int
     amount: int
@@ -118,6 +118,7 @@ class SeatView:
     bomb_pot: int = 0  # what each player posted, when this hand is a bomb pot
     side_payments: tuple[SidePayment, ...] = ()  # side-game payments after this hand
     nit_holders: tuple[int, ...] = ()  # nit game: seats that haven't won a pot this round
+    win_streaks: dict[int, int] = field(default_factory=dict)  # firetruck: pots won in a row, by seat
     run_twice: bool = False  # the room runs it twice when every all-in player agrees
     straddle: int = 0  # the straddle posted this hand (0: none)
     straddle_seat: int | None = None

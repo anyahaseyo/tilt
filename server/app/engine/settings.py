@@ -38,6 +38,8 @@ class RoomSettings:
     seven_deuce_bb: int = 2  # paid by every other player dealt in, in big blinds
     nit_game: bool = False  # last player who hasn't won a pot pays everyone who has
     nit_game_bb: int = 10  # paid to each winner, in big blinds
+    firetruck: bool = False  # win three pots in a row for a bounty
+    firetruck_bb: int = 2  # paid by every other player dealt in, in big blinds
     seat_approval: bool = False
     bot_fill: bool = False
     reveal_bots: bool = False
@@ -78,7 +80,7 @@ class RoomSettings:
             raise ValueError("bomb_pot_every_n cannot be negative")
         if not 1 <= self.bomb_pot_bb <= MAX_BOMB_POT_BB:
             raise ValueError(f"bomb_pot_bb must be between 1 and {MAX_BOMB_POT_BB}")
-        if not 1 <= self.seven_deuce_bb <= 100 or not 1 <= self.nit_game_bb <= 100:
+        if not all(1 <= bb <= 100 for bb in (self.seven_deuce_bb, self.nit_game_bb, self.firetruck_bb)):
             raise ValueError("side game amounts must be between 1 and 100 big blinds")
         if self.bomb_pot_variant and self.bomb_pot_variant not in SUPPORTED_VARIANTS:
             raise ValueError(f"bomb_pot_variant {self.bomb_pot_variant!r} is not supported")

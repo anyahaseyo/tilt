@@ -90,6 +90,8 @@ class SettingsChanges(_Message):
     seven_deuce_bb: Annotated[int, Field(ge=1, le=100)] | None = None
     nit_game: bool | None = None
     nit_game_bb: Annotated[int, Field(ge=1, le=100)] | None = None
+    firetruck: bool | None = None
+    firetruck_bb: Annotated[int, Field(ge=1, le=100)] | None = None
     seat_approval: bool | None = None
     bot_fill: bool | None = None
     reveal_bots: bool | None = None

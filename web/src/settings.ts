@@ -26,6 +26,8 @@ export const DEFAULT_SETTINGS: RoomSettings = {
   seven_deuce_bb: 2,
   nit_game: false,
   nit_game_bb: 10,
+  firetruck: false,
+  firetruck_bb: 2,
 };
 
 /** What is wrong with these settings, by field, mirroring the server's checks. */
@@ -46,5 +48,6 @@ export function settingsErrors(s: RoomSettings): Partial<Record<keyof RoomSettin
   if (s.bomb_pot_every_n < 0) errors.bomb_pot_every_n = "Can't be negative";
   if (!(s.seven_deuce_bb >= 1 && s.seven_deuce_bb <= 100)) errors.seven_deuce_bb = "1 to 100 big blinds";
   if (!(s.nit_game_bb >= 1 && s.nit_game_bb <= 100)) errors.nit_game_bb = "1 to 100 big blinds";
+  if (!(s.firetruck_bb >= 1 && s.firetruck_bb <= 100)) errors.firetruck_bb = "1 to 100 big blinds";
   return errors;
 }

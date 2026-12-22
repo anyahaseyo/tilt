@@ -45,6 +45,7 @@ The host sets these when creating the table or later in the **Host** panel (they
 - **Bomb pots** (Extras tab): everyone posts 1–5 big blinds and play starts on the flop. Set one every *n* hands, or press **Bomb pot next hand** in the Host panel. Bomb pots can be played as another game (e.g. PLO at a Hold'em table) and on **two boards**, where each pot is split between the best hand on each board. A 5- or 6-card PLO double board drops to fewer cards when the table is too big for one deck (5-card fits 7 players, 4-card fits 9). Bomb pots count in everyone's chips but not in the style stats bots are built from.
 - **7-2 game**: win a pot with 7-2 and show it, and everyone else dealt in pays you a bounty (2 BB by default). Win at showdown and it's automatic; win without one and you get a **Show your 7-2 to collect** button. Bots claim theirs.
 - **Nit game**: everyone holds a nit (the badge under their seat) until they win a pot. When only one player still holds one, they pay each player who won a pot that round (10 BB by default), and a new round starts.
+- **Firetruck**: win three pots in a row and everyone else dealt in pays you a bounty (2 BB by default). The streak shows under your seat; losing a hand you're dealt into resets it, sitting out doesn't, and it starts again after paying.
 
 **Behind the scenes → Ledger** shows each person's buy-ins, cash-outs, chips on the table and net, plus who pays whom to settle up. It also downloads the table's hand history as text or JSON, with only what the table saw (folded cards are never included).
 
@@ -70,7 +71,17 @@ Start the web app with `--host` so other devices can reach it (the server can st
 cd web && npm run dev -- --host
 ```
 
-Vite prints a network address such as `http://192.168.1.20:5173`. Create the table from that address, so the Invite link works on your friends' phones and laptops. Friends outside your network need a tunnel (Tailscale, cloudflared) until Phase 6 adds a real deployment.
+Vite prints a network address such as `http://192.168.1.20:5173`. Create the table from that address, so the Invite link works on your friends' phones and laptops.
+
+### Friends anywhere: a free tunnel from your computer
+
+Until Phase 6 adds a real deployment, run the server and web app as usual and open a Cloudflare quick tunnel to the web app (no account needed; install with `brew install cloudflared` on a Mac):
+
+```bash
+cloudflared tunnel --url http://localhost:5173
+```
+
+It prints an address like `https://some-words.trycloudflare.com`. Open that address yourself, create the table there, and press **Invite**: the copied link works for anyone. The table only exists while your computer, the server and the tunnel keep running, and you get a new address each time you start the tunnel.
 
 ## Play in the terminal
 
@@ -94,5 +105,5 @@ cd web && npm run lint && npm run build
 - [x] Phase 2: local web table
 - [x] Phase 3: multiplayer + host controls (plus PLO, rabbit hunting, buy-in ranges and best-hand display, pulled forward)
 - [x] Phase 4: emotion + real profiles (PokerNow import waits for a sample export; plus 5/6-card PLO and display options)
-- [x] Phase 5: customisation breadth (straddles, run it twice, bomb pots incl. double board, 7-2 and nit games, ledger, hand-history export; firetruck waits for the house rules)
+- [x] Phase 5: customisation breadth (straddles, run it twice, bomb pots incl. double board, 7-2, nit and firetruck games, ledger, hand-history export)
 - [ ] Phase 6: deploy

@@ -1,4 +1,4 @@
-import { Bot, MoreVertical, Plus, UserMinus, Wallet, WifiOff } from "lucide-react";
+import { Bot, Flame, MoreVertical, Plus, UserMinus, Wallet, WifiOff } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -313,6 +313,14 @@ function SeatPod({ view, viewAt, room, result, isHost, seat, player, roomSeat, i
             title="Hasn't won a pot this nit round"
           >
             nit
+          </span>
+        )}
+        {room.settings.firetruck && (view.win_streaks?.[String(seat)] ?? 0) > 0 && (
+          <span
+            className="flex items-center gap-0.5 rounded-full bg-red-600 px-1.5 text-[10px] font-bold leading-5 text-white"
+            title="Pots won in a row (three pays the firetruck bounty)"
+          >
+            <Flame className="size-3" /> {view.win_streaks[String(seat)]}/3
           </span>
         )}
         {roomSeat?.away && (

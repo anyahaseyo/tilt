@@ -168,6 +168,15 @@ export function SettingsForm({ value: s, onChange, minSeats = 2 }: Props) {
           {s.nit_game && (
             <NumberField label="Nit payment (BB)" value={s.nit_game_bb} error={errors.nit_game_bb} onChange={(v) => set("nit_game_bb", v)} />
           )}
+          <Toggle
+            label="Firetruck"
+            hint={`Win three pots in a row: everyone else dealt in pays you ${s.firetruck_bb} BB (${s.firetruck_bb * bb}). Losing a hand you're dealt into resets the count; sitting out doesn't.`}
+            checked={s.firetruck}
+            onChange={(v) => set("firetruck", v)}
+          />
+          {s.firetruck && (
+            <NumberField label="Firetruck bounty (BB)" value={s.firetruck_bb} error={errors.firetruck_bb} onChange={(v) => set("firetruck_bb", v)} />
+          )}
         </Section>
       </TabsContent>
 

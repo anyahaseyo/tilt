@@ -100,7 +100,8 @@ def test_host_controls_over_the_socket():
             receive_until(ws, "room", lambda m: m["settings"]["big_blind"] == 50)
             ws.send_json({"type": "update_settings", "settings": {"bomb_pot_bb": 5, "bomb_pot_double_board": True,
                                                                    "bomb_pot_variant": "PLO5", "seven_deuce": True,
-                                                                   "nit_game": True, "straddle": True, "run_it_twice": True}})
+                                                                   "nit_game": True, "straddle": True, "run_it_twice": True,
+                                                                   "firetruck": True, "firetruck_bb": 3}})
             receive_until(ws, "room", lambda m: m["settings"]["bomb_pot_variant"] == "PLO5" and m["settings"]["nit_game"])
             ws.send_json({"type": "bomb_pot"})
             receive_until(ws, "room", lambda m: m["bomb_next"])
