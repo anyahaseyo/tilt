@@ -28,7 +28,13 @@ Open http://localhost:5173, enter your name, pick the bots and the table setting
 
 **Behind the scenes** opens a panel with three tabs. *Bot thinking* shows each bot decision from the last hand: its hand strength or chance to win, the pot odds, its personality's ranges, the dice it rolled, and the reason. It appears only after the hand ends, never during it, and the host can turn it off (it also gives away who the bots are). *Stats* shows each player's measured VPIP, PFR, 3-bet, aggression, c-bet and showdown rates, with each bot's personality targets beside its own, and each bot's mood: tilt, confidence, what set it off (a bad beat, a big loss, folding the best hand to a bluff) and its tells. *Hand log* lists every hand with its actions and the cards shown at showdown.
 
-**Display** holds your own preferences, kept in your browser: a four-colour deck, amounts in big blinds instead of chips, and a HUD that shows each player's VPIP / PFR / aggression and hand count under their seat.
+**Display** holds your own preferences, kept in your browser: a four-colour deck, amounts in big blinds instead of chips, a HUD that shows each player's VPIP / PFR / aggression and hand count under their seat, turn sounds, and coach notes.
+
+While you wait for your turn you can tick **Check / Fold**, **Check** or **Call any**, and it's sent the moment your turn comes. On your turn, the keyboard works too: **F** fold, **C** check/call, **R** bet/raise the chosen size, **1–4** pick a size, **Shift+A** all in. With turn sounds on you get a chime (and a buzz on phones) when it's your turn and again when your clock is nearly out; if the tab is in the background, its title flashes.
+
+After a hand you folded, you see what your cards would have made with the rest of the board (using the rabbit cards if the hand ended early and rabbit hunting is on), and whether that would have beaten the winning hand when someone showed it. Between hands you can **Show cards** to the table, or click a single card to show just that one.
+
+**Coach notes** (Display menu): after each hand you play, the Coach tab in Behind the scenes shows what a solid tight-aggressive player would have done at each of your decisions, from exactly what you could see, with its reasoning. Decisions where you differ are flagged. Only you get your notes.
 
 ### Bots that play like your friends
 

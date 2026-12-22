@@ -43,14 +43,24 @@ def best_hand(hole: tuple[str, ...] | list[str], board: tuple[str, ...] | list[s
     if len(board) < 3:
         # No five-card hand yet: describe the cards there are (Omaha plays two of its own).
         return _describe(_best_partial(hole, omaha))
-    if omaha:
-        candidates = (
-            list(h) + list(b) for h in combinations(hole, 2) for b in combinations(board, 3)
-        )
-    else:
-        candidates = (list(c) for c in combinations(hole + board, 5))
-    best = min(candidates, key=lambda five: _EVALUATOR.evaluate([], [Card.new(c) for c in five]))
+    best = min(_fives(hole, board, omaha), key=_score)
     return _describe(best)
+
+
+def hand_rank(hole: tuple[str, ...] | list[str], board: tuple[str, ...] | list[str]) -> int:
+    """How strong `hole` is with a board of 3+ cards, for comparing hands. Lower is better."""
+    hole, board = list(hole), list(board)
+    return min(_score(five) for five in _fives(hole, board, len(hole) >= 4))
+
+
+def _fives(hole: list[str], board: list[str], omaha: bool):
+    if omaha:
+        return (list(h) + list(b) for h in combinations(hole, 2) for b in combinations(board, 3))
+    return (list(c) for c in combinations(hole + board, 5))
+
+
+def _score(five: list[str]) -> int:
+    return _EVALUATOR.evaluate([], [Card.new(c) for c in five])
 
 
 def _best_partial(hole: list[str], omaha: bool) -> list[str]:

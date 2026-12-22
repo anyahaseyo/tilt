@@ -1,6 +1,6 @@
-import { Timer } from "lucide-react";
+import { Eye, Timer } from "lucide-react";
 import { motion } from "motion/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
@@ -10,6 +10,7 @@ import { useCountdown } from "./useCountdown";
 import { clamp, potSizedRaise } from "./poker";
 import type { ActionKind, SeatView } from "./types";
 import { useChips } from "./display";
+import { typingInField } from "./turn";
 
 const QUICK_SIZES: [string, number][] = [
   ["⅓", 1 / 3],
@@ -31,6 +32,26 @@ export function ActionBar({ view, viewAt, onAct }: { view: SeatView; viewAt: num
   const step = Math.max(1, Math.round(view.big_blind / 2));
   const left = useCountdown(view.clock, viewAt);
 
+  // Keyboard: F fold, C check/call, R bet/raise the chosen size, 1–4 pick a size, Shift+A all in.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || typingInField(e)) return;
+      const key = e.key.toLowerCase();
+      const has = (k: ActionKind) => view.legal_actions.includes(k);
+      let handled = true;
+      if (key === "f" && has("fold")) onAct("fold");
+      else if (key === "c" && has("check")) onAct("check");
+      else if (key === "c" && has("call")) onAct("call");
+      else if ((key === "r" || key === "b") && canSize && sized < hi) onAct(sizeKind, sized);
+      else if (key === "a" && e.shiftKey && has("all_in")) onAct("all_in");
+      else if (canSize && lo < hi && "1234".includes(key) && key !== "") setAmount(potSizedRaise(view, QUICK_SIZES[Number(key) - 1][1]));
+      else handled = false;
+      if (handled) e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [view, onAct, canSize, sized, hi, lo, sizeKind]);
+
   return (
     <motion.div
       initial={{ y: 24, opacity: 0 }}
@@ -41,8 +62,8 @@ export function ActionBar({ view, viewAt, onAct }: { view: SeatView; viewAt: num
     >
       {canSize && lo < hi && (
         <div className="flex items-center gap-2">
-          {QUICK_SIZES.map(([label, fraction]) => (
-            <Button key={label} size="sm" variant="secondary" onClick={() => setAmount(potSizedRaise(view, fraction))}>
+          {QUICK_SIZES.map(([label, fraction], i) => (
+            <Button key={label} size="sm" variant="secondary" onClick={() => setAmount(potSizedRaise(view, fraction))} title={`key ${i + 1}`}>
               {label}
             </Button>
           ))}
@@ -108,6 +129,9 @@ export function ActionBar({ view, viewAt, onAct }: { view: SeatView; viewAt: num
           )}
         </div>
       </div>
+      <p className="hidden text-center text-[10px] text-muted-foreground sm:block">
+        Keys: F fold · C check/call · R {sizeKind} · 1–4 size · Shift+A all in
+      </p>
     </motion.div>
   );
 }
@@ -125,32 +149,83 @@ const CATEGORY_TONE: Record<string, string> = {
   royal_flush: "bg-gold text-zinc-900",
 };
 
-/** My hole cards, large, with the best hand they make right now. */
-export function MyHand({ view }: { view: SeatView }) {
+const VERDICT: Record<string, [string, string]> = {
+  won: ["…and it would have won", "text-gold"],
+  split: ["…and it would have split the pot", "text-primary"],
+  lost: ["…and it would have lost anyway", "text-muted-foreground"],
+};
+
+/**
+ * My hole cards, large, with the best hand they make right now. After a hand: what a
+ * folded hand would have made, and buttons to show my cards (click a card to show just it).
+ */
+export function MyHand({ view, onShow }: { view: SeatView; onShow: (cards: string[]) => void }) {
   if (!view.my_hole_cards.length) return null;
   const best = view.my_best_hand;
   const inBest = new Set(best?.cards ?? []);
   const folded = view.players.find((p) => p.seat === view.my_seat)?.status === "folded";
+  const over = view.street === "complete";
+  const seat = String(view.my_seat);
+  const shown = new Set(view.shown_by_choice[seat] ?? []);
+  const canShow = over && !view.shown_cards_at_showdown[seat] && shown.size < view.my_hole_cards.length;
+  const whatIf = over && folded ? view.my_folded_hand : null;
+  const whatIfCards = new Set(whatIf?.cards ?? []);
   return (
-    <div className={cn("flex items-end gap-3", folded && "opacity-50")}>
-      <div className="flex -space-x-2">
-        {view.my_hole_cards.map((c, i) => (
-          <div key={`${view.hand_id}-${c}`} style={{ rotate: `${(i - (view.my_hole_cards.length - 1) / 2) * 5}deg` }}>
-            <Card card={c} size="lg" delay={i * 0.08} glow={view.board.length >= 3 && inBest.has(c)} />
-          </div>
-        ))}
+    <div className="flex items-end gap-3">
+      <div className={cn("flex -space-x-2", folded && !whatIf && "opacity-50")}>
+        {view.my_hole_cards.map((c, i) => {
+          const card = (
+            <Card
+              card={c}
+              size="lg"
+              delay={i * 0.08}
+              dim={folded && !(whatIf && whatIfCards.has(c))}
+              glow={(view.board.length >= 3 && inBest.has(c) && !folded) || (whatIf !== null && whatIfCards.has(c)) || shown.has(c)}
+            />
+          );
+          return (
+            <div key={`${view.hand_id}-${c}`} className="relative" style={{ rotate: `${(i - (view.my_hole_cards.length - 1) / 2) * 5}deg` }}>
+              {shown.has(c) && (
+                <span className="absolute -top-2 left-1/2 z-10 -translate-x-1/2 rounded-full bg-gold px-1.5 text-[9px] font-bold uppercase text-zinc-900">
+                  shown
+                </span>
+              )}
+              {canShow && !shown.has(c) ? (
+                <button type="button" onClick={() => onShow([c])} title="Show this card to the table" aria-label={`show ${c}`}>
+                  {card}
+                </button>
+              ) : (
+                card
+              )}
+            </div>
+          );
+        })}
       </div>
-      {best && (
-        <motion.div
-          key={best.name}
-          initial={{ opacity: 0, x: -8 }}
-          animate={{ opacity: 1, x: 0 }}
-          className="mb-1 space-y-1"
-        >
-          <div className="text-[11px] uppercase tracking-wider text-muted-foreground">{folded ? "You folded" : "Your hand"}</div>
-          <div className={cn("rounded-lg px-2.5 py-1 text-sm font-semibold", CATEGORY_TONE[best.category])}>{best.name}</div>
-        </motion.div>
-      )}
+      <div className="mb-1 space-y-1">
+        {whatIf ? (
+          <motion.div key={`whatif-${view.hand_id}`} initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} className="space-y-1">
+            <div className="text-[11px] uppercase tracking-wider text-muted-foreground">You folded. You'd have had</div>
+            <div className={cn("rounded-lg px-2.5 py-1 text-sm font-semibold", CATEGORY_TONE[whatIf.category])}>{whatIf.name}</div>
+            {view.my_fold_verdict && (
+              <div className={cn("text-xs font-medium", VERDICT[view.my_fold_verdict][1])}>{VERDICT[view.my_fold_verdict][0]}</div>
+            )}
+          </motion.div>
+        ) : (
+          best && (
+            <motion.div key={best.name} initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} className="space-y-1">
+              <div className="text-[11px] uppercase tracking-wider text-muted-foreground">{folded ? "You folded" : "Your hand"}</div>
+              <div className={cn("rounded-lg px-2.5 py-1 text-sm font-semibold", CATEGORY_TONE[best.category], folded && "opacity-60")}>
+                {best.name}
+              </div>
+            </motion.div>
+          )
+        )}
+        {canShow && (
+          <Button size="sm" variant="secondary" className="h-7" onClick={() => onShow(view.my_hole_cards)}>
+            <Eye /> Show {shown.size ? "the rest" : "cards"}
+          </Button>
+        )}
+      </div>
     </div>
   );
 }

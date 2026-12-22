@@ -1,6 +1,6 @@
 import { Armchair, Brain, Eye, Link2, LogOut, Settings2 } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,8 @@ import { DisplayContext, type DisplayPrefs, loadPrefs, savePrefs } from "./displ
 import { HostPanel } from "./HostPanel";
 import { InsightsPanel } from "./InsightsPanel";
 import { JoinScreen, Lobby } from "./Lobby";
+import { PreActions } from "./PreActions";
+import { type PreChoice, usePreAction, useTurnAlerts } from "./turn";
 import { useProfiles } from "./profiles";
 import { Table } from "./Table";
 import { buyInRange } from "./types";
@@ -61,13 +63,32 @@ export default function App() {
 }
 
 function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave: () => void }) {
-  const api = useRoom(roomId, name);
+  const [prefs, setPrefs] = useState(loadPrefs);
+  const api = useRoom(roomId, name, prefs.coach);
   const { view, room, result, connection } = api;
   const [hostOpen, setHostOpen] = useState(false);
   const [insightsOpen, setInsightsOpen] = useState(false);
+  const [insightsTab, setInsightsTab] = useState("thinking");
   const [amount, setAmount] = useState<AmountRequest | null>(null);
-  const [prefs, setPrefs] = useState(loadPrefs);
   const profiles = useProfiles();
+  const [preChoice, setPreChoice] = useState<PreChoice | null>(null);
+  usePreAction(api.view, preChoice, api.act);
+  useTurnAlerts(api.view, api.viewAt, prefs.sounds);
+  const latestCoach = api.coaching[0];
+  useEffect(() => {
+    if (!latestCoach) return;
+    const differ = latestCoach.decisions.filter((d) => !d.agrees).length;
+    if (!differ) return;
+    toast(`Coach: ${differ} decision${differ > 1 ? "s" : ""} worth a look in hand #${latestCoach.hand_id}`, {
+      action: {
+        label: "Review",
+        onClick: () => {
+          setInsightsTab("coach");
+          setInsightsOpen(true);
+        },
+      },
+    });
+  }, [latestCoach]);
   const setPref = (key: keyof DisplayPrefs, on: boolean) => {
     const next = { ...prefs, [key]: on };
     setPrefs(next);
@@ -87,6 +108,7 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
 
   const myTurn = view !== null && view.to_act !== null && view.to_act === view.my_seat;
   const seated = view?.my_seat !== null && view?.my_seat !== undefined;
+  const inHand = view !== null && view.street !== "complete" && view.street !== "waiting" && view.players.some((p) => p.seat === view.my_seat && p.status === "active");
   const between = view !== null && (view.street === "complete" || view.street === "waiting" || !view.players.find((p) => p.seat === view.my_seat && p.status !== "out"));
   const [lo, hi] = room ? buyInRange(room.settings) : [0, 0];
   const canTopUp = seated && between && room?.settings.allow_rebuy && view!.my_stack < hi;
@@ -157,6 +179,12 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
               <DropdownMenuCheckboxItem checked={prefs.hud} onCheckedChange={(on) => setPref("hud", on === true)}>
                 Player stats (HUD)
               </DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem checked={prefs.sounds} onCheckedChange={(on) => setPref("sounds", on === true)}>
+                Turn sounds
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem checked={prefs.coach} onCheckedChange={(on) => setPref("coach", on === true)}>
+                Coach notes after each hand
+              </DropdownMenuCheckboxItem>
             </DropdownMenuContent>
           </DropdownMenu>
           <Tooltip>
@@ -223,9 +251,12 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
         </div>
 
         <footer className="sticky bottom-0 flex flex-col items-center gap-3 pb-2 sm:flex-row sm:items-end">
-          {view && <MyHand view={view} />}
+          {view && <MyHand view={view} onShow={api.show} />}
           <div className="flex w-full flex-1 flex-col items-center gap-2 sm:items-end">
             <AnimatePresence>
+              {!myTurn && inHand && view && (
+                <PreActions key="pre" view={view} choice={preChoice} onChoose={setPreChoice} />
+              )}
               {myTurn && view && (
                 <ActionBar
                   key={`${view.hand_id}-${view.street}-${view.action_log_this_hand.length}`}
@@ -264,6 +295,10 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
           insights={api.insights}
           history={api.history}
           thinkingOn={room?.settings.show_bot_thinking ?? false}
+          coaching={api.coaching}
+          coachOn={prefs.coach}
+          tab={insightsTab}
+          onTabChange={setInsightsTab}
         />
         <AmountDialog request={amount} onClose={() => setAmount(null)} />
       </main>

@@ -44,6 +44,20 @@ class Rebuy(_Message):
     amount: Annotated[int, Field(gt=0, le=10**9)]
 
 
+class Show(_Message):
+    """Between hands: show some or all of my cards from the hand that just ended."""
+
+    type: Literal["show"]
+    cards: Annotated[list[Annotated[str, StringConstraints(pattern=r"^[2-9TJQKA][cdhs]$")]], Field(min_length=1, max_length=6)]
+
+
+class Coach(_Message):
+    """Turn coach notes on my own decisions on or off."""
+
+    type: Literal["coach"]
+    on: bool
+
+
 # ---- host only ----
 
 
@@ -123,7 +137,7 @@ class Start(_Message):
 HOST_ONLY = (UpdateSettings, AddBot, RemoveBot, Kick, SetStack, Approve, Deny, Pause, Resume, Start)
 
 ClientMessage = Annotated[
-    Join | Sit | Stand | ActionMessage | Rebuy
+    Join | Sit | Stand | ActionMessage | Rebuy | Show | Coach
     | UpdateSettings | AddBot | RemoveBot | Kick | SetStack | Approve | Deny | Pause | Resume | Start,
     Field(discriminator="type"),
 ]

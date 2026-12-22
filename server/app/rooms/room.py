@@ -16,6 +16,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from app.bots.coach import coach_hand
 from app.bots.decide import legalize
 from app.bots.equity import DEFAULT_SIMS
 from app.bots.personality import ARCHETYPES, random_personality
@@ -28,6 +29,7 @@ from app.engine.types import Action, ActionKind, HandResult, IllegalAction, Seat
 
 from .seats import THINK_RANGE_S, BotSeat, Seat, notify_hand_over
 
+COACH_SIMS = 100  # equity samples per coach decision (it decides several times each)
 log = logging.getLogger(__name__)
 
 Send = Callable[[dict[str, Any]], Awaitable[None]]
@@ -64,6 +66,7 @@ class Player:
     send: Send | None = None  # None while disconnected
     seat: int | None = None
     time_bank_s: float = 0.0
+    coach: bool = False  # wants coach notes on their own decisions after each hand
 
     @property
     def connected(self) -> bool:
@@ -293,6 +296,18 @@ class Room:
                 raise RoomError("illegal_action", f"amount must be {view.min_raise}..{view.max_raise}")
         human.submit(Action(kind, amount))
 
+    async def handle_show(self, player: Player, cards: tuple[str, ...]) -> None:
+        if player.seat is None:
+            raise RoomError("not_seated", "you don't have a seat")
+        try:
+            self.game.show_cards(player.seat, cards)
+        except IllegalAction as e:
+            raise RoomError("cannot_show", str(e)) from e
+        await self._broadcast_state()
+
+    def set_coach(self, player: Player, on: bool) -> None:
+        player.coach = on
+
     async def handle_rebuy(self, player: Player, amount: int) -> None:
         seat = player.seat
         if seat is None:
@@ -474,6 +489,7 @@ class Room:
     async def play_hand(self) -> None:
         self.game.start_hand()
         decisions: list[dict[str, Any]] = []
+        human_moves: dict[int, list[tuple[SeatView, Action]]] = {}  # for coach notes
         while self.game.hand_in_progress:
             seat = self.game.to_act
             assert seat is not None
@@ -484,6 +500,7 @@ class Room:
                 action = legalize(view, Action.fold())
             elif isinstance(player, HumanSeat):
                 action = await self._human_turn(seat, player, view)
+                human_moves.setdefault(seat, []).append((view, action))
             else:
                 await self._broadcast_state()
                 action = await player.act(view)
@@ -499,6 +516,7 @@ class Room:
         await self._broadcast_state()  # the finished hand, including its last action
         await self._broadcast({"type": "hand_result", **result.to_dict()})
         await self._broadcast(self._insights(result, decisions))
+        await self._send_coaching(result.hand_id, human_moves)
         if self.leaving:
             for seat in list(self.leaving):
                 self._remove_seat(seat)
@@ -528,6 +546,18 @@ class Room:
         finally:
             human.end_turn()
             self._turn = None
+
+    async def _send_coaching(self, hand_id: int, moves: dict[int, list[tuple[SeatView, Action]]]) -> None:
+        """Coach notes go privately to each player who asked, on their own decisions."""
+        for seat, decisions in moves.items():
+            human = self.seats.get(seat)
+            if not isinstance(human, HumanSeat) or not human.player.coach:
+                continue
+            rng = random.Random(self.rng.random())
+            sims = min(self.bot_sims, COACH_SIMS)
+            # A few dozen bot decisions: off the event loop so the table stays responsive.
+            notes = await asyncio.to_thread(coach_hand, decisions, rng, sims)
+            await self._send(human.player, {"type": "coach", "hand_id": hand_id, "decisions": notes})
 
     # ---- insights: released only after the hand is over ----
 

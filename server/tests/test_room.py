@@ -91,6 +91,10 @@ def visible_cards_ok(msg: dict) -> bool:
     allowed |= set(msg.get("my_hole_cards", []))
     for shown in (msg.get("shown_cards_at_showdown") or msg.get("shown_cards") or {}).values():
         allowed |= set(shown)
+    for shown in (msg.get("shown_by_choice") or {}).values():
+        allowed |= set(shown)
+    for d in msg.get("decisions", []) if msg["type"] == "coach" else []:
+        allowed |= set(d["board"])  # coach notes repeat the board each decision saw
     return cards <= allowed
 
 
@@ -570,3 +574,45 @@ def test_insights_come_after_the_hand_and_only_when_allowed():
         await manager.close_all()
 
     run(scenario())
+
+
+def test_coach_notes_go_only_to_the_player_who_asked():
+    async def scenario():
+        manager, room, host, client = await host_room(bots=2)
+        ana, ana_client = await guest(room, "Ana", 3)
+        room.set_coach(host, True)
+        await room.start()
+        await asyncio.gather(autoplay(room, host, client, 3), autoplay(room, ana, ana_client, 3))
+        notes = [m for m in client.seen if m["type"] == "coach"]
+        assert notes and all(n["decisions"] for n in notes)
+        for d in notes[0]["decisions"]:
+            assert d["you"]["kind"] in ("call", "check", "fold")
+            assert d["coach"]["top"] in ("fold", "check", "call", "bet/raise") and isinstance(d["agrees"], bool)
+        assert not any(m["type"] == "coach" for m in ana_client.seen)
+        assert all(visible_cards_ok(m) for m in client.seen + ana_client.seen)
+        await manager.close_all()
+
+    asyncio.run(scenario())
+
+
+def test_showing_cards_between_hands():
+    async def scenario():
+        manager = fast_manager(pause_between_hands_s=5.0)
+        room = await manager.create(RoomSettings(), 1)
+        client = Client()
+        host = await room.join("Host", client.send, host_token=room.host_token)
+        await room.sit(host, 0)
+        ana, ana_client = await guest(room, "Ana", 3)
+        await room.start()
+        fold = lambda m: ActionKind.FOLD if ActionKind.FOLD in m["legal_actions"] else ActionKind.CHECK  # noqa: E731
+        await asyncio.gather(autoplay(room, host, client, 1, fold), autoplay(room, ana, ana_client, 1))
+        mine = client.latest("state")["my_hole_cards"]
+        assert "0" not in client.latest("hand_result")["shown_cards"]
+        await room.handle_show(host, (mine[0],))
+        seen = await ana_client.next("state", lambda m: m["shown_by_choice"])
+        assert seen["shown_by_choice"] == {"0": [mine[0]]}
+        with pytest.raises(RoomError, match="own cards"):
+            await room.handle_show(host, (next(c for c in ("2c", "2d", "2h") if c not in mine),))
+        await manager.close_all()
+
+    asyncio.run(scenario())

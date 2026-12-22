@@ -1,12 +1,13 @@
-import { Bot, Brain, ScrollText, Sigma } from "lucide-react";
+import { Bot, Brain, GraduationCap, ScrollText, Sigma } from "lucide-react";
 import { motion } from "motion/react";
 import { Badge } from "@/components/ui/badge";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { Card } from "./Card";
+import { CoachTab } from "./CoachNotes";
 import { describeAction } from "./poker";
-import type { BotDecision, BotProfile, HandRecord, Insights, PlayerStats } from "./types";
+import type { BotDecision, BotProfile, CoachNotes, HandRecord, Insights, PlayerStats } from "./types";
 import { useChips } from "./display";
 
 interface Props {
@@ -15,10 +16,14 @@ interface Props {
   insights: Insights[];
   history: HandRecord[];
   thinkingOn: boolean;
+  coaching: CoachNotes[];
+  coachOn: boolean;
+  tab: string;
+  onTabChange: (tab: string) => void;
 }
 
 /** "Behind the scenes": bot reasoning (after each hand), measured stats, and the hand log. */
-export function InsightsPanel({ open, onOpenChange, insights, history, thinkingOn }: Props) {
+export function InsightsPanel({ open, onOpenChange, insights, history, thinkingOn, coaching, coachOn, tab, onTabChange }: Props) {
   const latest = insights[0];
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -31,8 +36,8 @@ export function InsightsPanel({ open, onOpenChange, insights, history, thinkingO
             What the bots were thinking is shown only once a hand is over, never during it. Nobody's folded cards are shown.
           </SheetDescription>
         </SheetHeader>
-        <Tabs defaultValue="thinking" className="px-4 pb-6">
-          <TabsList className="grid w-full grid-cols-3">
+        <Tabs value={tab} onValueChange={onTabChange} className="px-4 pb-6">
+          <TabsList className="grid w-full grid-cols-4">
             <TabsTrigger value="thinking">
               <Bot /> Bot thinking
             </TabsTrigger>
@@ -41,6 +46,9 @@ export function InsightsPanel({ open, onOpenChange, insights, history, thinkingO
             </TabsTrigger>
             <TabsTrigger value="log">
               <ScrollText /> Hand log
+            </TabsTrigger>
+            <TabsTrigger value="coach">
+              <GraduationCap /> Coach
             </TabsTrigger>
           </TabsList>
 
@@ -64,6 +72,10 @@ export function InsightsPanel({ open, onOpenChange, insights, history, thinkingO
 
           <TabsContent value="stats" className="pt-2">
             {latest ? <StatsTable stats={latest.stats} bots={latest.bots} /> : <Empty>Stats start after the first hand.</Empty>}
+          </TabsContent>
+
+          <TabsContent value="coach" className="pt-2">
+            <CoachTab coaching={coaching} on={coachOn} />
           </TabsContent>
 
           <TabsContent value="log" className="space-y-3 pt-2">

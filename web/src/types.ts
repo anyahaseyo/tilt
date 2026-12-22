@@ -56,6 +56,11 @@ export interface SeatView {
   shown_cards_at_showdown: Record<string, string[]>;
   rabbit_cards: string[];
   my_best_hand: BestHand | null;
+  /** After a hand I folded: what my cards made with the whole run-out, and whether that beat the winner. */
+  my_folded_hand: BestHand | null;
+  my_fold_verdict: "won" | "split" | "lost" | null;
+  /** Cards players chose to show after the hand, by seat. */
+  shown_by_choice: Record<string, string[]>;
   clock: Clock | null;
 }
 
@@ -200,7 +205,35 @@ export type ServerMessage =
   | ({ type: "room" } & RoomInfo)
   | ({ type: "welcome" } & Welcome)
   | ({ type: "insights" } & Insights)
+  | ({ type: "coach" } & CoachNotes)
   | { type: "error"; code: string; message: string };
+
+export type MoveGroup = "fold" | "check" | "call" | "bet/raise";
+
+/** What a solid player (the TAG bot) would have done at one of my decisions. */
+export interface CoachNote {
+  street: Street;
+  board: string[];
+  pot: number;
+  to_call: number;
+  you: { kind: ActionKind; amount: number };
+  coach: {
+    top: MoveGroup;
+    mix: Partial<Record<MoveGroup, number>>;
+    size: number | null;
+    reason?: string;
+    spot?: string;
+    hand_top_pct?: number;
+    equity_pct?: number;
+    pot_odds_pct?: number;
+  };
+  agrees: boolean;
+}
+
+export interface CoachNotes {
+  hand_id: number;
+  decisions: CoachNote[];
+}
 
 export const ARCHETYPES = ["nit", "rock", "tag", "lag", "calling_station", "maniac", "fish"] as const;
 

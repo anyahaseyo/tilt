@@ -100,6 +100,13 @@ class SeatView:
     shown_cards_at_showdown: dict[int, tuple[str, ...]] = field(default_factory=dict)
     rabbit_cards: tuple[str, ...] = ()  # after a hand that ended early, if the room hunts rabbits
     my_best_hand: BestHand | None = None  # from my own hole cards and the board only
+    # After a hand I folded: the best hand my cards make with the whole run-out (the board
+    # plus any rabbit cards), and, when the board was complete and someone won at
+    # showdown, whether it would have beaten the winning hand ("won", "split" or "lost").
+    my_folded_hand: BestHand | None = None
+    my_fold_verdict: str | None = None
+    # Cards players chose to show after the hand (seat -> cards; may be just one card).
+    shown_by_choice: dict[int, tuple[str, ...]] = field(default_factory=dict)
 
     def player(self, seat: int) -> PlayerView:
         return next(p for p in self.players if p.seat == seat)

@@ -185,7 +185,7 @@ function SeatPod({ view, viewAt, room, result, isHost, seat, player, roomSeat, i
   const inHand = view.street !== "waiting";
   const acting = view.to_act === seat;
   const folded = status === "folded" || (status === "out" && inHand);
-  const shown = view.shown_cards_at_showdown[String(seat)];
+  const shown = view.shown_cards_at_showdown[String(seat)] ?? view.shown_by_choice[String(seat)];
   const net = result?.net[String(seat)];
   const handName = result?.hand_names[String(seat)];
   const dealt = inHand && status !== "out" && status !== "folded" && view.street !== "complete";
