@@ -155,3 +155,50 @@ def test_bot_seat_plays_through_the_seat_protocol(name):
             if ts.stack == 0:
                 game.rebuy(seat, 2000)
         asyncio.run(play_hand(game, seats))
+
+
+# ---- PLO ----
+
+
+def test_plo_preflop_percentile_orders_hands_sensibly():
+    from app.bots.omaha import plo_percentile
+
+    aakk_ds = plo_percentile(("As", "Ad", "Ks", "Kd"))
+    rundown = plo_percentile(("9h", "8h", "7d", "6d"))
+    junk = plo_percentile(("2c", "7d", "Kh", "4s"))
+    quads = plo_percentile(("2c", "2d", "2h", "2s"))
+    assert aakk_ds < 0.01 < rundown < 0.3 < 0.8 < junk <= quads <= 1.0
+
+
+def test_omaha_rank_uses_exactly_two_hole_cards():
+    from treys import Card
+
+    from app.bots.omaha import omaha_rank
+
+    board = [Card.new(c) for c in ("As", "7s", "2s", "9s", "Kc")]
+    one_spade = [Card.new(c) for c in ("Ks", "2c", "3d", "4h")]
+    two_spades = [Card.new(c) for c in ("Qs", "Js", "3d", "4h")]
+    aces = [Card.new(c) for c in ("Ah", "Ad", "8c", "8d")]
+    assert omaha_rank(two_spades, board) < omaha_rank(aces, board) < omaha_rank(one_spade, board)
+
+
+def test_plo_equity():
+    eq = estimate_equity(("As", "Ad", "Ks", "Kd"), (), 1, random.Random(1), sims=3000)
+    assert 0.6 <= eq <= 0.75  # double-suited AAKK vs a random PLO hand
+
+
+def test_decide_is_legal_in_plo():
+    rng = random.Random(8)
+    game = make_game({s: 2000 for s in range(5)}, variant="PLO")
+    personalities = list(ARCHETYPES.values())
+    for hand in range(60):
+        for seat, ts in game.seats.items():
+            if ts.stack == 0:
+                game.rebuy(seat, 2000)
+        game.start_hand()
+        while game.hand_in_progress:
+            seat = game.to_act
+            view = game.view_for_seat(seat)
+            action = decide(view, personalities[(seat + hand) % 7], rng, sims=100)
+            assert action.kind in view.legal_actions
+            game.act(seat, action)

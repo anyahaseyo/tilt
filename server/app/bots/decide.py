@@ -9,6 +9,7 @@ from app.engine.types import Action, ActionKind, SeatView
 
 from .equity import DEFAULT_SIMS, estimate_equity
 from .personality import Personality
+from .omaha import plo_percentile
 from .preflop import percentile
 
 RAISES = (ActionKind.BET, ActionKind.RAISE, ActionKind.ALL_IN)
@@ -21,22 +22,30 @@ def decide(
     rng: random.Random,
     mood: object | None = None,  # Phase 4: mood modifiers are applied here
     sims: int = DEFAULT_SIMS,
+    trace: dict | None = None,
 ) -> Action:
+    """Pick an action. If `trace` is given, it is filled with the numbers behind the
+    choice and a plain-English reason (for the after-the-hand insights panel)."""
     if not view.legal_actions:
         raise ValueError("decide() called when the bot has no action")
+    t = trace if trace is not None else {}
     if view.street == "preflop":
-        action = _preflop(view, personality, rng)
+        action = _preflop(view, personality, rng, t)
     else:
-        action = _postflop(view, personality, rng, sims)
-    return legalize(view, action)
+        action = _postflop(view, personality, rng, sims, t)
+    final = legalize(view, action)
+    if final != action:
+        t["adjusted"] = f"wanted {action.kind.value}, legal move was {final.kind.value}"
+    return final
 
 
 # ---- preflop (step 1) ----
 
 
-def _preflop(view: SeatView, p: Personality, rng: random.Random) -> Action:
+def _preflop(view: SeatView, p: Personality, rng: random.Random, t: dict) -> Action:
     bb = view.big_blind
-    pct = percentile(view.my_hole_cards)
+    cards = view.my_hole_cards
+    pct = plo_percentile(cards) if len(cards) == 4 else percentile(cards)
     pos = _position_factor(view)
     vpip = _clamp01(p.vpip * pos)
     pfr = min(vpip, _clamp01(p.pfr * pos))
@@ -44,30 +53,53 @@ def _preflop(view: SeatView, p: Personality, rng: random.Random) -> Action:
     log = [a for a in view.action_log_this_hand if a.street == "preflop"]
     raises = [a for a in log if a.kind in RAISES]
     committed_share = view.to_call / max(1, view.my_stack)
+    t.update(
+        hand_top_pct=round(pct * 100, 1),
+        position_factor=round(pos, 2),
+        play_top_pct=round(vpip * 100, 1),
+        raise_top_pct=round(pfr * 100, 1),
+        three_bet_top_pct=round(three * 100, 1),
+    )
+    top = f"top {pct:.0%} hand"
 
     if not raises:
+        t["spot"] = "unopened pot"
         if pct <= pfr:
             limpers = sum(1 for a in log if a.kind is ActionKind.CALL)
+            t["reason"] = f"{top}, inside its {pfr:.0%} raising range: open-raise"
             return _raise(view, round(bb * (rng.choice((2.5, 3.0)) + limpers)))
         if pct <= vpip:
+            t["reason"] = f"{top}, inside its {vpip:.0%} playing range but not its raising range: limp"
             return Action.call() if view.to_call else Action.check()
+        t["reason"] = f"{top}, outside its {vpip:.0%} playing range: give up"
         return _passive(view)
 
     last_to = max(a.amount for a in raises)
     if len(raises) == 1:  # facing an open
-        if pct <= three or (pct <= vpip and rng.random() < p.bluff_rate * 0.3):
-            mult = 3.0 if _in_position(view) else 3.5
+        t["spot"] = f"facing a raise to {last_to}"
+        mult = 3.0 if _in_position(view) else 3.5
+        if pct <= three:
+            t["reason"] = f"{top}, inside its {three:.0%} 3-bet range: re-raise"
+            return _raise(view, round(last_to * mult))
+        if pct <= vpip and rng.random() < p.bluff_rate * 0.3:
+            t["reason"] = f"{top}, playable, and its bluff roll hit: light 3-bet"
             return _raise(view, round(last_to * mult))
         call_cut = three * 1.5 if committed_share > 0.4 else vpip * 0.75
         if pct <= call_cut:
+            t["reason"] = f"{top}, inside its {call_cut:.0%} calling range: call"
             return Action.call()
+        t["reason"] = f"{top}, outside its {call_cut:.0%} calling range: fold"
         return _passive(view)
 
     # facing a 3-bet or more
+    t["spot"] = f"facing a re-raise to {last_to}"
     if pct <= three * 0.4:
+        t["reason"] = f"{top}, inside its {three * 0.4:.0%} 4-bet range: re-raise"
         return _raise(view, round(last_to * 2.3))
     if pct <= three * 1.2:
+        t["reason"] = f"{top}, strong enough to continue ({three * 1.2:.0%}): call"
         return Action.call()
+    t["reason"] = f"{top}, not strong enough against a re-raise: fold"
     return _passive(view)
 
 
@@ -88,7 +120,7 @@ def _position_factor(view: SeatView) -> float:
 # ---- postflop (steps 2-4) ----
 
 
-def _postflop(view: SeatView, p: Personality, rng: random.Random, sims: int) -> Action:
+def _postflop(view: SeatView, p: Personality, rng: random.Random, sims: int, t: dict) -> Action:
     me = view.my_seat
     opponents = sum(1 for pl in view.players if pl.seat != me and pl.status in ("active", "all_in"))
     equity = estimate_equity(view.my_hole_cards, view.board, min(opponents, 5), rng, sims)
@@ -100,34 +132,64 @@ def _postflop(view: SeatView, p: Personality, rng: random.Random, sims: int) -> 
     street_log = [a for a in view.action_log_this_hand if a.street == view.street]
     bets = [a for a in street_log if a.kind in RAISES]
     aggressor = _preflop_aggressor(view)
+    t.update(
+        equity_pct=round(equity * 100, 1),
+        opponents=opponents,
+        strong_pct=round(strong_cut * 100, 1),
+        fair_share_pct=round(fair_share * 100, 1),
+    )
+    eq = f"{equity:.0%} to win vs {opponents} opponent{'s' if opponents != 1 else ''}"
+
+    def roll(chance: float, what: str) -> bool:
+        hit = rng.random() < chance
+        t.setdefault("rolls", []).append(f"{what} {chance:.0%}: {'yes' if hit else 'no'}")
+        return hit
 
     if not view.to_call:
+        t["spot"] = "checked to"
         cbet_spot = view.street == "flop" and aggressor == me and not bets
         if equity >= strong_cut:
-            go = rng.random() < aggr
+            go = roll(aggr, "value-bet chance")
+            why = f"{eq}, a strong hand (needs {strong_cut:.0%})"
         elif cbet_spot:
-            go = rng.random() < p.cbet
+            go = roll(p.cbet, "continuation-bet chance")
+            why = f"{eq}, raised preflop so it may continuation-bet"
         elif equity >= fair_share:
-            go = rng.random() < aggr * 0.3
+            go = roll(aggr * 0.3, "thin-bet chance")
+            why = f"{eq}, better than its fair share ({fair_share:.0%})"
         else:
-            go = rng.random() < bluff
+            go = roll(bluff, "bluff chance")
+            why = f"{eq}, weak"
+        t["reason"] = f"{why}: {'bet' if go else 'check'}"
         return _bet(view, p, rng) if go else Action.check()
 
     pot_odds = view.to_call / (view.pot + view.to_call)
+    t["pot_odds_pct"] = round(pot_odds * 100, 1)
+    t["spot"] = f"facing {view.to_call} into {view.pot}"
     facing_cbet = (
         view.street == "flop" and len(bets) == 1 and bets[0].seat == aggressor and aggressor != me
     )
     if equity >= strong_cut:
-        raise_p = aggr * (0.8 if equity >= 0.85 else 0.5)
-        return _bet(view, p, rng) if rng.random() < raise_p else Action.call()
-    if equity >= pot_odds:
-        if facing_cbet and equity < 0.5 and rng.random() < p.fold_to_cbet:
-            return Action.fold()
+        if roll(aggr * (0.8 if equity >= 0.85 else 0.5), "raise chance"):
+            t["reason"] = f"{eq}, strong (needs {strong_cut:.0%}): raise for value"
+            return _bet(view, p, rng)
+        t["reason"] = f"{eq}, strong but chose to slow-play: call"
         return Action.call()
-    if rng.random() < bluff * 0.4:
+    if equity >= pot_odds:
+        if facing_cbet and equity < 0.5 and roll(p.fold_to_cbet, "fold-to-c-bet chance"):
+            t["reason"] = f"{eq}, enough for the price ({pot_odds:.0%}) but folds to c-bets: fold"
+            return Action.fold()
+        t["reason"] = f"{eq} beats the {pot_odds:.0%} pot odds: call"
+        return Action.call()
+    if roll(bluff * 0.4, "bluff-raise chance"):
+        t["reason"] = f"{eq}, below the {pot_odds:.0%} pot odds, so bluff-raise"
         return _bet(view, p, rng)
     stickiness = p.wtsd * 0.5 * (equity / pot_odds)
-    return Action.call() if rng.random() < stickiness else Action.fold()
+    if roll(stickiness, "stubborn-call chance"):
+        t["reason"] = f"{eq}, below the {pot_odds:.0%} pot odds, but calls anyway"
+        return Action.call()
+    t["reason"] = f"{eq}, below the {pot_odds:.0%} pot odds: fold"
+    return Action.fold()
 
 
 def _bet(view: SeatView, p: Personality, rng: random.Random) -> Action:

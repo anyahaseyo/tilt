@@ -3,6 +3,7 @@
 export type ActionKind = "fold" | "check" | "call" | "bet" | "raise" | "all_in";
 export type Street = "waiting" | "preflop" | "flop" | "turn" | "river" | "complete";
 export type PlayerStatus = "active" | "folded" | "all_in" | "out";
+export type Variant = "NLHE" | "PLO";
 
 export interface PlayerView {
   seat: number;
@@ -20,8 +21,21 @@ export interface LoggedAction {
   amount: number;
 }
 
+export interface BestHand {
+  name: string;
+  category: string;
+  cards: string[];
+}
+
+export interface Clock {
+  seat: number;
+  action_left_s: number;
+  bank_left_s: number;
+}
+
 export interface SeatView {
   hand_id: number;
+  variant: Variant;
   street: Street;
   board: string[];
   pot: number;
@@ -40,6 +54,9 @@ export interface SeatView {
   max_raise: number | null;
   action_log_this_hand: LoggedAction[];
   shown_cards_at_showdown: Record<string, string[]>;
+  rabbit_cards: string[];
+  my_best_hand: BestHand | null;
+  clock: Clock | null;
 }
 
 export interface PotResult {
@@ -55,25 +72,126 @@ export interface HandResult {
   returned: Record<string, number>;
   net: Record<string, number>;
   shown_cards: Record<string, string[]>;
+  rabbit_cards: string[];
+  hand_names: Record<string, string>;
 }
 
 export interface RoomSettings {
+  variant: Variant;
   small_blind: number;
   big_blind: number;
+  ante: number;
   starting_stack: number;
-  allow_rebuy: boolean;
+  min_buy_in: number;
+  max_buy_in: number;
   max_seats: number;
+  action_time_s: number;
+  time_bank_s: number;
+  allow_rebuy: boolean;
+  rabbit_hunting: boolean;
+  seat_approval: boolean;
+  reveal_bots: boolean;
+  show_bot_thinking: boolean;
+}
+
+export type RoomStatus = "waiting" | "running" | "paused";
+
+export interface RoomSeat {
+  seat: number;
+  name: string;
+  is_bot: boolean | null;
+  away: boolean;
+}
+
+export interface SeatRequest {
+  player_id: string;
+  name: string;
+  seat: number;
+  buy_in: number;
 }
 
 export interface RoomInfo {
   room_id: string;
   settings: RoomSettings;
-  seats: { seat: number; name: string; is_bot: boolean | null }[];
+  status: RoomStatus;
   host_id: string | null;
+  seats: RoomSeat[];
+  pending: SeatRequest[];
+}
+
+export interface Welcome {
+  player_id: string;
+  reconnect_token: string;
+  is_host: boolean;
+}
+
+/** Why a bot acted, released after the hand. Numbers present depend on the street. */
+export interface BotDecision {
+  seat: number;
+  name: string;
+  street: Street;
+  action: { kind: ActionKind; amount: number };
+  pot: number;
+  spot?: string;
+  reason?: string;
+  adjusted?: string;
+  rolls?: string[];
+  hand_top_pct?: number;
+  play_top_pct?: number;
+  raise_top_pct?: number;
+  position_factor?: number;
+  equity_pct?: number;
+  pot_odds_pct?: number;
+  strong_pct?: number;
+  opponents?: number;
+}
+
+export interface PlayerStats {
+  hands: number;
+  vpip_pct: number | null;
+  pfr_pct: number | null;
+  aggression: number | null;
+  wtsd_pct: number | null;
+  won_pct: number | null;
+  net: number;
+}
+
+export interface BotProfile {
+  style: string;
+  vpip_pct: number;
+  pfr_pct: number;
+  aggression: number;
+  bluff_pct: number;
+  cbet_pct: number;
+}
+
+export interface Insights {
+  hand_id: number;
+  decisions: BotDecision[];
+  bots: Record<string, BotProfile>;
+  stats: Record<string, PlayerStats>;
+}
+
+/** A finished hand as the client saw it, for the hand log. */
+export interface HandRecord {
+  hand_id: number;
+  board: string[];
+  actions: LoggedAction[];
+  names: Record<number, string>;
+  result: HandResult;
 }
 
 export type ServerMessage =
   | ({ type: "state" } & SeatView)
   | ({ type: "hand_result" } & HandResult)
   | ({ type: "room" } & RoomInfo)
+  | ({ type: "welcome" } & Welcome)
+  | ({ type: "insights" } & Insights)
   | { type: "error"; code: string; message: string };
+
+export const ARCHETYPES = ["nit", "rock", "tag", "lag", "calling_station", "maniac", "fish"] as const;
+
+/** The buy-in range, where 0 means "the starting stack". */
+export function buyInRange(s: RoomSettings): [number, number] {
+  return [s.min_buy_in || s.starting_stack, s.max_buy_in || s.starting_stack];
+}

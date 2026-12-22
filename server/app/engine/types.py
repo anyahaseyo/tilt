@@ -7,6 +7,8 @@ from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from .hand_name import BestHand
+
 
 class ActionKind(StrEnum):
     FOLD = "fold"
@@ -76,6 +78,7 @@ class PlayerView:
 @dataclass(frozen=True)
 class SeatView:
     hand_id: int
+    variant: str  # "NLHE" or "PLO"; tells clients how many hole cards to draw
     street: str  # "preflop", "flop", "turn", "river", "complete" (until the next deal), or "waiting" (before the first hand)
     board: tuple[str, ...]
     pot: int  # everything in the middle, including this street's bets
@@ -94,6 +97,8 @@ class SeatView:
     max_raise: int | None  # largest legal bet/raise TO amount (all-in)
     action_log_this_hand: tuple[LoggedAction, ...]
     shown_cards_at_showdown: dict[int, tuple[str, ...]] = field(default_factory=dict)
+    rabbit_cards: tuple[str, ...] = ()  # after a hand that ended early, if the room hunts rabbits
+    my_best_hand: BestHand | None = None  # from my own hole cards and the board only
 
     def player(self, seat: int) -> PlayerView:
         return next(p for p in self.players if p.seat == seat)
@@ -117,6 +122,8 @@ class HandResult:
     returned: dict[int, int]  # seat -> uncalled bet given back
     net: dict[int, int]  # seat -> stack change over the hand
     shown_cards: dict[int, tuple[str, ...]]
+    rabbit_cards: tuple[str, ...] = ()
+    hand_names: dict[int, str] = field(default_factory=dict)  # seat -> best hand, for shown cards
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

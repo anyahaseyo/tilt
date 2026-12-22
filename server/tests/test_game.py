@@ -5,16 +5,9 @@ import pytest
 from app.engine.cards import RiggedDeck
 from app.engine.types import Action, ActionKind, IllegalAction
 
-from helpers import make_game
+from helpers import make_game, play_to_end
 
 BOARD = "3h8c9dJc4s"  # no straight or flush possible
-
-
-def play_to_end(game):
-    """Everyone calls or checks down."""
-    while game.hand_in_progress:
-        view = game.view_for_seat(game.to_act)
-        game.act(game.to_act, Action.call() if view.to_call else Action.check())
 
 
 # ---- side pots and split pots ----
@@ -247,3 +240,123 @@ def test_finished_hand_stays_visible_until_next_deal():
     assert game.view_for_seat(0).my_stack == 1500 == game.view_for_seat(1).player(0).stack
     game.start_hand()
     assert game.view_for_seat(0).street == "preflop"
+
+
+def test_seats_outside_the_hand_can_change_during_it():
+    game = make_game({0: 1000, 1: 1000})
+    game.start_hand()
+    game.sit(2, "Late", 500)  # sits down mid-hand: not dealt in
+    assert not game.in_hand(2) and game.in_hand(0)
+    game.set_stack(2, 800)
+    game.rebuy(2, 200)
+    assert game.seats[2].stack == 1000
+    with pytest.raises(ValueError):
+        game.set_stack(0, 5)
+    game.stand(2)
+    assert 2 not in game.seats
+    with pytest.raises(ValueError):
+        game.stand(2)  # already empty
+
+
+def test_sitting_out_seat_is_not_dealt_and_button_skips_it():
+    game = make_game({0: 1000, 1: 1000, 2: 1000})
+    game.set_sitting_out(1, True)
+    buttons = []
+    for _ in range(3):
+        game.start_hand()
+        buttons.append(game.button)
+        assert not game.in_hand(1)
+        assert game.view_for_seat(0).player(1).status == "out"
+        play_to_end(game)
+    assert buttons == [0, 2, 0]
+    assert game.seats[1].stack == 1000
+    game.set_sitting_out(1, False)
+    game.start_hand()
+    assert game.in_hand(1)
+
+
+def test_needs_two_players_not_sitting_out():
+    game = make_game({0: 1000, 1: 1000})
+    game.set_sitting_out(0, True)
+    with pytest.raises(ValueError):
+        game.start_hand()
+
+
+# ---- PLO ----
+
+
+def test_plo_deals_four_cards_and_limits_raises_to_the_pot():
+    game = make_game({0: 2000, 1: 2000, 2: 2000}, variant="PLO")
+    game.start_hand()
+    view = game.view_for_seat(0)
+    assert view.variant == "PLO" and len(view.my_hole_cards) == 4
+    # Pot 30 + 20 to call = 50, so the most the first player can raise to is 20 + 50 = 70.
+    assert (view.min_raise, view.max_raise) == (40, 70)
+    with pytest.raises(IllegalAction):
+        game.act(0, Action.raise_to(71))
+    game.act(0, Action.raise_to(70))
+    assert game.view_for_seat(1).max_raise == 230  # pot 100 + call 60 = 160 on top of 70
+    game.act(1, Action.all_in())  # all in means a pot-sized raise in PLO
+    assert game.view_for_seat(1).player(1).bet_this_street == 230
+
+
+def test_plo_showdown_uses_exactly_two_hole_cards():
+    # Four spades on board. Seat 0 holds one spade: a flush in hold'em, but in Omaha
+    # exactly two hole cards play, so seat 0 has only kings and twos. Seat 1's aces make
+    # a set and win.
+    board = "As7s2s9sKc"
+    game = make_game({0: 1000, 1: 1000}, variant="PLO")
+    game.start_hand(RiggedDeck({0: "Ks2c3d4h", 1: "AhAd8c8d"}, board))
+    play_to_end(game)
+    assert game.last_result.won == {1: 40}
+
+
+def test_plo_side_pots_and_chips_conserved():
+    game = make_game({0: 300, 1: 800, 2: 2000}, variant="PLO")
+    for _ in range(30):
+        for seat, ts in game.seats.items():
+            if ts.stack == 0:
+                game.rebuy(seat, 300)
+        before = game.total_chips()
+        game.start_hand()
+        while game.hand_in_progress:
+            view = game.view_for_seat(game.to_act)
+            game.act(game.to_act, Action.all_in() if ActionKind.ALL_IN in view.legal_actions else Action.call())
+        assert game.total_chips() == before
+
+
+# ---- rabbit hunting ----
+
+
+def test_rabbit_cards_are_the_board_that_would_have_come():
+    game = make_game({0: 1000, 1: 1000, 2: 1000}, rabbit_hunting=True)
+    game.start_hand(RiggedDeck({}, "3h8c9dJc4s"))
+    game.act(0, Action.fold())
+    game.act(1, Action.fold())
+    assert game.last_result.rabbit_cards == ("3h", "8c", "9d", "Jc", "4s")
+    view = game.view_for_seat(0)
+    assert view.street == "complete" and view.rabbit_cards == ("3h", "8c", "9d", "Jc", "4s")
+    assert view.board == ()
+
+
+def test_rabbit_after_the_flop_shows_turn_and_river_only():
+    game = make_game({0: 1000, 1: 1000}, rabbit_hunting=True)
+    game.start_hand(RiggedDeck({}, "3h8c9dJc4s"))
+    game.act(0, Action.call())
+    game.act(1, Action.check())
+    assert game.view_for_seat(0).rabbit_cards == ()  # never during the hand
+    game.act(1, Action.bet(20))
+    game.act(0, Action.fold())
+    assert game.last_result.board == ("3h", "8c", "9d")
+    assert game.last_result.rabbit_cards == ("Jc", "4s")
+
+
+def test_no_rabbit_when_off_or_after_a_full_board():
+    game = make_game({0: 1000, 1: 1000})
+    game.start_hand()
+    game.act(0, Action.fold())
+    assert game.last_result.rabbit_cards == ()
+    game = make_game({0: 1000, 1: 1000}, rabbit_hunting=True)
+    game.start_hand()
+    play_to_end(game)
+    assert game.last_result.rabbit_cards == ()

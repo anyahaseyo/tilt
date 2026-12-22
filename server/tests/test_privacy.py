@@ -3,6 +3,8 @@
 import json
 import random
 
+import pytest
+
 from app.bots.decide import decide
 from app.bots.personality import ARCHETYPES
 from app.engine.game import Game
@@ -33,9 +35,10 @@ def check_all_views(game, holes, shown):
             assert view.my_hole_cards == ()
 
 
-def test_views_never_leak_hole_cards():
+@pytest.mark.parametrize("variant", ["NLHE", "PLO"])
+def test_views_never_leak_hole_cards(variant):
     rng = random.Random(7)
-    game = Game(RoomSettings(), random.Random(11))
+    game = Game(RoomSettings(variant=variant, rabbit_hunting=True), random.Random(11))
     personalities = list(ARCHETYPES.values())
     for i, seat in enumerate(SEATS):
         game.sit(seat, f"P{seat}", is_bot=True)
@@ -51,7 +54,7 @@ def test_views_never_leak_hole_cards():
             check_all_views(game, holes, shown={})
             seat = game.to_act
             view = game.view_for_seat(seat)
-            game.act(seat, decide(view, personalities[SEATS.index(seat)], rng, sims=30))
+            game.act(seat, decide(view, personalities[SEATS.index(seat)], rng, sims=30 if variant == "NLHE" else 60))
         shown = game.last_result.shown_cards
         showdowns += bool(shown)
         for seat, cards in shown.items():

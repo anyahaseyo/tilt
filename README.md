@@ -20,7 +20,25 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173, enter a name, pick how many bots and sit down. Bots take 1–4 s to act.
+Open http://localhost:5173, enter your name, pick the bots and the table settings (Hold'em or PLO, blinds, buy-ins, rabbit hunting, clock), and create the table. Then:
+
+1. Click **Invite** to copy the room link and send it to your friends.
+2. Pick a seat and a buy-in. As host you also get the **Host** panel (start, pause, seat requests, settings) and a menu on each seat (set stack, remove), plus **+ Bot** on empty seats.
+3. Click **Deal the first hand**.
+
+**Behind the scenes** opens a panel with three tabs. *Bot thinking* shows each bot decision from the last hand: its hand strength or chance to win, the pot odds, its personality's ranges, the dice it rolled, and the reason. It appears only after the hand ends, never during it, and the host can turn it off (it also gives away who the bots are). *Stats* shows each player's measured VPIP, PFR, aggression and showdown rate, with each bot's personality targets beside its own. *Hand log* lists every hand with its actions and the cards shown at showdown.
+
+Refreshing the page, or losing the connection, puts you back in the same seat. While you're away you aren't dealt in, and on your turn you get the action clock only (not your time bank).
+
+## Play with friends on your network
+
+Start the web app with `--host` so other devices can reach it (the server can stay on localhost; Vite proxies to it):
+
+```bash
+cd web && npm run dev -- --host
+```
+
+Vite prints a network address such as `http://192.168.1.20:5173`. Create the table from that address, so the Invite link works on your friends' phones and laptops. Friends outside your network need a tunnel (Tailscale, cloudflared) until Phase 6 adds a real deployment.
 
 ## Play in the terminal
 
@@ -42,7 +60,7 @@ cd web && npm run lint && npm run build
 - [x] Phase 0: scaffold, CI, pokerkit side-pot spike
 - [x] Phase 1: engine + terminal play vs bots
 - [x] Phase 2: local web table
-- [ ] Phase 3: multiplayer + host controls
+- [x] Phase 3: multiplayer + host controls (plus PLO, rabbit hunting, buy-in ranges and best-hand display, pulled forward)
 - [ ] Phase 4: emotion + real profiles
 - [ ] Phase 5: customisation breadth
 - [ ] Phase 6: deploy

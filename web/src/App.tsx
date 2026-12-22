@@ -1,55 +1,233 @@
+import { Armchair, Brain, Link2, LogOut, Settings2 } from "lucide-react";
+import { AnimatePresence } from "motion/react";
 import { useState } from "react";
-import { ActionBar } from "./ActionBar";
-import { Lobby } from "./Lobby";
+import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Toaster } from "@/components/ui/sonner";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { savedName } from "@/lib/storage";
+import { cn } from "@/lib/utils";
+import { ActionBar, MyHand } from "./ActionBar";
+import { AmountDialog, type AmountRequest } from "./AmountDialog";
+import { HostPanel } from "./HostPanel";
+import { InsightsPanel } from "./InsightsPanel";
+import { JoinScreen, Lobby } from "./Lobby";
 import { Table } from "./Table";
+import { buyInRange } from "./types";
 import { useRoom } from "./useRoom";
 
+function roomFromUrl(): string | null {
+  return new URLSearchParams(location.search).get("room");
+}
+
 export default function App() {
-  const [seat, setSeat] = useState<{ roomId: string; name: string } | null>(null);
-  if (!seat) return <Lobby onStart={(roomId, name) => setSeat({ roomId, name })} />;
-  return <Game roomId={seat.roomId} name={seat.name} onLeave={() => setSeat(null)} />;
+  const [roomId, setRoomId] = useState(roomFromUrl);
+  // A shared link asks for a name first; the creator already gave one.
+  const [name, setName] = useState<string | null>(() => (roomFromUrl() && savedName() ? savedName() : null));
+
+  const enter = (id: string, who: string) => {
+    history.pushState(null, "", `?room=${encodeURIComponent(id)}`);
+    setRoomId(id);
+    setName(who);
+  };
+  const leave = () => {
+    history.pushState(null, "", location.pathname);
+    setRoomId(null);
+    setName(null);
+  };
+
+  return (
+    <TooltipProvider>
+      {!roomId ? (
+        <Lobby onCreated={enter} />
+      ) : !name ? (
+        <JoinScreen roomId={roomId} onJoin={setName} />
+      ) : (
+        <Game key={roomId} roomId={roomId} name={name} onLeave={leave} />
+      )}
+      <Toaster position="top-center" richColors />
+    </TooltipProvider>
+  );
 }
 
 function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave: () => void }) {
-  const { view, room, result, error, connection, act, rebuy } = useRoom(roomId, name);
+  const api = useRoom(roomId, name);
+  const { view, room, result, connection } = api;
+  const [hostOpen, setHostOpen] = useState(false);
+  const [insightsOpen, setInsightsOpen] = useState(false);
+  const [amount, setAmount] = useState<AmountRequest | null>(null);
+
+  if (api.ended) {
+    return (
+      <main className="grid min-h-full place-items-center p-4 text-center">
+        <div className="space-y-4">
+          <p className="text-lg">{api.ended}</p>
+          <Button onClick={onLeave}>Back to the lobby</Button>
+        </div>
+      </main>
+    );
+  }
+
   const myTurn = view !== null && view.to_act !== null && view.to_act === view.my_seat;
-  const between = view !== null && (view.street === "complete" || view.street === "waiting");
-  const stack = room?.settings.starting_stack ?? 0;
-  const canRebuy = between && room?.settings.allow_rebuy && view.my_stack < stack / 2;
+  const seated = view?.my_seat !== null && view?.my_seat !== undefined;
+  const between = view !== null && (view.street === "complete" || view.street === "waiting" || !view.players.find((p) => p.seat === view.my_seat && p.status !== "out"));
+  const [lo, hi] = room ? buyInRange(room.settings) : [0, 0];
+  const canTopUp = seated && between && room?.settings.allow_rebuy && view!.my_stack < hi;
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(location.href);
+      toast.success("Link copied. Send it to your friends.");
+    } catch {
+      toast.message(location.href);
+    }
+  };
+
+  const sit = (seat: number) => {
+    if (!room) return;
+    setAmount({
+      title: `Sit in seat ${seat + 1}`,
+      description: room.settings.seat_approval && !api.isHost ? "The host will be asked to let you in." : "How many chips do you bring?",
+      min: lo,
+      max: hi,
+      initial: room.settings.starting_stack,
+      confirm: room.settings.seat_approval && !api.isHost ? "Ask to sit" : "Sit down",
+      onConfirm: (buyIn) => api.sit(seat, buyIn),
+    });
+  };
 
   return (
-    <main className="game">
-      <header className="game-header">
-        <span className="brand">Tilt</span>
+    <main className="mx-auto flex min-h-full max-w-6xl flex-col gap-2 p-2 sm:p-4">
+      <header className="flex flex-wrap items-center gap-2">
+        <span className="mr-1 text-xl font-black tracking-tight">
+          T<span className="inline-block -rotate-12 text-gold">i</span>lt
+        </span>
         {view && (
-          <span className="blinds">
-            Blinds {view.small_blind}/{view.big_blind} · Hand #{view.hand_id}
-          </span>
+          <Badge variant="secondary" className="tabular-nums">
+            {view.variant === "PLO" ? "PLO" : "NLHE"} · {view.small_blind}/{view.big_blind}
+          </Badge>
         )}
-        <span className={`status status-${connection === "open" ? "ok" : "offline"}`}>{connection}</span>
-        <button className="btn btn-small" onClick={onLeave}>
-          Leave
-        </button>
+        {view && view.hand_id > 0 && <span className="text-xs text-muted-foreground">Hand #{view.hand_id}</span>}
+        {room?.status === "paused" && <Badge variant="outline">Paused</Badge>}
+        <span
+          className={cn("size-2 rounded-full", connection === "open" ? "bg-primary" : "animate-pulse bg-destructive")}
+          title={connection}
+        />
+        <div className="flex-1" />
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button size="sm" variant="secondary" onClick={() => setInsightsOpen(true)} aria-label="Behind the scenes">
+              <Brain /> <span className="hidden sm:inline">Behind the scenes</span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Bot reasoning, stats and the hand log</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button size="sm" variant="secondary" onClick={copyLink} aria-label="Invite">
+              <Link2 /> <span className="hidden sm:inline">Invite</span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Copy the room link</TooltipContent>
+        </Tooltip>
+        {api.isHost && (
+          <Button size="sm" variant="secondary" onClick={() => setHostOpen(true)} className="relative" aria-label="Host">
+            <Settings2 /> <span className="hidden sm:inline">Host</span>
+            {room && room.pending.length > 0 && (
+              <span className="absolute -right-1 -top-1 grid size-4 place-items-center rounded-full bg-gold text-[10px] font-bold text-zinc-900">
+                {room.pending.length}
+              </span>
+            )}
+          </Button>
+        )}
+        {seated && (
+          <Button size="sm" variant="ghost" onClick={api.stand} aria-label="Stand up">
+            <Armchair /> <span className="hidden sm:inline">Stand up</span>
+          </Button>
+        )}
+        <Button size="sm" variant="ghost" onClick={onLeave} aria-label="leave the room">
+          <LogOut />
+        </Button>
       </header>
 
-      {connection === "closed" && !view && <p className="notice">Couldn't connect to the table.</p>}
-      {view ? <Table view={view} result={result} /> : connection !== "closed" && <p className="notice">Sitting down…</p>}
+      {connection === "closed" && (
+        <p className="text-center text-sm text-destructive">Connection lost. Reconnecting…</p>
+      )}
 
-      <footer className="game-footer">
-        {myTurn && view && (
-          <ActionBar key={`${view.hand_id}-${view.street}-${view.action_log_this_hand.length}`} view={view} onAct={act} />
+      <div className="flex flex-1 items-center">
+        {view && room ? (
+          <Table
+            view={view}
+            viewAt={api.viewAt}
+            room={room}
+            result={result}
+            isHost={api.isHost}
+            onSit={sit}
+            onAddBot={api.addBot}
+            onKick={api.kick}
+            onStart={api.start}
+            onSetStack={(seat, who, stack) =>
+              setAmount({
+                title: `Set ${who}'s stack`,
+                description: "Takes effect between hands.",
+                min: 0,
+                max: 1_000_000_000,
+                initial: stack,
+                confirm: "Set stack",
+                onConfirm: (n) => api.setStack(seat, n),
+              })
+            }
+          />
+        ) : (
+          <p className="w-full text-center text-muted-foreground">Finding your table…</p>
         )}
-        {!myTurn && view && view.my_stack === 0 && between && (
-          <p className="notice">You're out of chips.</p>
-        )}
-        {canRebuy && view && (
-          <button className="btn btn-raise" onClick={() => rebuy(stack - view.my_stack)}>
-            {view.my_stack === 0 ? "Rebuy" : "Top up"} to {stack}
-          </button>
-        )}
-        {connection === "closed" && view && <p className="notice">Disconnected. Leave and sit down again.</p>}
+      </div>
+
+      <footer className="sticky bottom-0 flex flex-col items-center gap-3 pb-2 sm:flex-row sm:items-end">
+        {view && <MyHand view={view} />}
+        <div className="flex w-full flex-1 flex-col items-center gap-2 sm:items-end">
+          <AnimatePresence>
+            {myTurn && view && (
+              <ActionBar
+                key={`${view.hand_id}-${view.street}-${view.action_log_this_hand.length}`}
+                view={view}
+                viewAt={api.viewAt}
+                onAct={api.act}
+              />
+            )}
+          </AnimatePresence>
+          {canTopUp && view && (
+            <Button
+              variant={view.my_stack === 0 ? "default" : "secondary"}
+              onClick={() =>
+                setAmount({
+                  title: view.my_stack === 0 ? "Rebuy" : "Top up",
+                  description: `You have ${view.my_stack.toLocaleString()}. You can hold up to ${hi.toLocaleString()}.`,
+                  min: 1,
+                  max: hi - view.my_stack,
+                  initial: Math.max(1, Math.min(hi, room!.settings.starting_stack) - view.my_stack),
+                  confirm: "Add chips",
+                  onConfirm: api.rebuy,
+                })
+              }
+            >
+              {view.my_stack === 0 ? "Rebuy" : "Top up"}
+            </Button>
+          )}
+          {!seated && view && <p className="text-sm text-muted-foreground">You're watching. Pick an open seat to play.</p>}
+        </div>
       </footer>
-      {error && <div className="toast" role="alert">{error}</div>}
+
+      <HostPanel api={api} open={hostOpen} onOpenChange={setHostOpen} />
+      <InsightsPanel
+        open={insightsOpen}
+        onOpenChange={setInsightsOpen}
+        insights={api.insights}
+        history={api.history}
+        thinkingOn={room?.settings.show_bot_thinking ?? false}
+      />
+      <AmountDialog request={amount} onClose={() => setAmount(null)} />
     </main>
   );
 }

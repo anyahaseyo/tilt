@@ -6,12 +6,18 @@ from treys import Card, Evaluator
 
 from app.engine.cards import FULL_DECK
 
+from .omaha import omaha_rank
+
 _EVALUATOR = Evaluator()
 _INT = {c: Card.new(c) for c in FULL_DECK}
 
 # About 8-25 µs per sim (more opponents cost more), so this stays under ~50 ms.
 # A fixed count (not a wall-clock cap) keeps decisions reproducible from a seed.
 DEFAULT_SIMS = 1500
+
+
+# An Omaha sim ranks 60 two-card/three-card combinations per player, so PLO runs fewer.
+PLO_SIM_DIVISOR = 5
 
 
 def estimate_equity(
@@ -21,25 +27,32 @@ def estimate_equity(
     rng: random.Random,
     sims: int = DEFAULT_SIMS,
 ) -> float:
-    """Share of the pot we expect to win at showdown against `opponents` random hands."""
+    """Share of the pot we expect to win at showdown against `opponents` random hands.
+
+    Opponents get as many hole cards as we hold; with four, hands are ranked Omaha-style.
+    """
     if opponents <= 0:
         return 1.0
+    n = len(hole)
+    omaha = n == 4
+    if omaha:
+        sims = max(20, sims // PLO_SIM_DIVISOR)
     mine = [_INT[c] for c in hole]
     known = [_INT[c] for c in board]
     used = set(hole) | set(board)
     deck = [_INT[c] for c in FULL_DECK if c not in used]
     missing = 5 - len(known)
-    need = 2 * opponents + missing
-    evaluate = _EVALUATOR.evaluate
+    need = n * opponents + missing
+    rank = omaha_rank if omaha else lambda h, b: _EVALUATOR.evaluate(b, h)
     score = 0.0
     for _ in range(sims):
         drawn = rng.sample(deck, need)
         full_board = known + drawn[:missing]
-        me = evaluate(full_board, mine)
+        me = rank(mine, full_board)
         best, ties = True, 1
         for k in range(opponents):
-            j = missing + 2 * k
-            them = evaluate(full_board, drawn[j : j + 2])
+            j = missing + n * k
+            them = rank(drawn[j : j + n], full_board)
             if them < me:
                 best = False
                 break
