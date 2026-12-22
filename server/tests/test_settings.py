@@ -24,7 +24,9 @@ def test_defaults_match_spec():
         {"max_seats": 1},
         {"max_seats": 10},
         {"action_time_s": 0},
-        {"variant": "PLO"},
+        {"variant": "PLO5"},
+        {"min_buy_in": 3000},  # above the starting stack
+        {"max_buy_in": 1000},  # below the starting stack
         {"straddle": True},
         {"run_it_twice": True},
         {"bomb_pot_every_n": 5},
@@ -57,3 +59,15 @@ def test_seats_are_bounded_by_max_seats():
         game.sit(2, "B")
     with pytest.raises(ValueError):
         game.sit(1, "C")
+
+
+def test_buy_in_range_defaults_to_the_starting_stack():
+    assert RoomSettings().buy_in_range() == (2000, 2000)
+    s = RoomSettings(min_buy_in=1000, max_buy_in=5000)
+    s.validate()
+    assert s.buy_in_range() == (1000, 5000)
+
+
+def test_hole_cards_by_variant():
+    assert RoomSettings().hole_cards == 2
+    assert RoomSettings(variant="PLO").hole_cards == 4

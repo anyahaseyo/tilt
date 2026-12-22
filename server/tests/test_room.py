@@ -1,4 +1,7 @@
-"""The room loop, driven directly on asyncio with instant bots."""
+"""The room loop, driven directly on asyncio with instant bots and a fast clock.
+
+clock_scale=0.01 turns the default 30 s action clock into 0.3 s and the 60 s bank into 0.6 s.
+"""
 
 import asyncio
 import json
@@ -16,182 +19,515 @@ CARD = re.compile(r'"([2-9TJQKA][cdhs])"')
 
 
 def fast_manager(**options) -> RoomManager:
-    defaults = dict(bot_think_range=(0.0, 0.0), pause_between_hands_s=0.0, bot_sims=30)
+    defaults = dict(bot_think_range=(0.0, 0.0), pause_between_hands_s=0.0, bot_sims=30, clock_scale=0.01)
     return RoomManager(rng=random.Random(1), new_id=lambda: "r1", **(defaults | options))
+
+
+class Reader:
+    """A cursor over everything a client has received, so several tasks can each read it all."""
+
+    def __init__(self, client: "Client") -> None:
+        self.client = client
+        self.pos = len(client.seen)
+
+    async def next(self, type_: str | None = None, where=lambda m: True, timeout: float = 5) -> dict:
+        async def find() -> dict:
+            cond = self.client.changed
+            while True:
+                async with cond:
+                    await cond.wait_for(lambda: self.pos < len(self.client.seen))
+                msg = self.client.seen[self.pos]
+                self.pos += 1
+                if (type_ is None or msg["type"] == type_) and where(msg):
+                    return msg
+
+        return await asyncio.wait_for(find(), timeout)
 
 
 class Client:
     """Collects what the server sends, after a JSON round trip like a real socket."""
 
     def __init__(self) -> None:
-        self.inbox: asyncio.Queue = asyncio.Queue()
         self.seen: list[dict] = []
+        self.changed = asyncio.Condition()
+        self._reader = Reader(self)
 
     async def send(self, message: dict) -> None:
-        message = json.loads(json.dumps(message))
-        self.seen.append(message)
-        await self.inbox.put(message)
+        async with self.changed:
+            self.seen.append(json.loads(json.dumps(message)))
+            self.changed.notify_all()
 
-    async def next(self, type_: str | None = None) -> dict:
-        while True:
-            msg = await asyncio.wait_for(self.inbox.get(), timeout=5)
-            if type_ is None or msg["type"] == type_:
-                return msg
+    async def next(self, type_: str | None = None, where=lambda m: True, timeout: float = 5) -> dict:
+        return await self._reader.next(type_, where, timeout)
+
+    def reader(self) -> Reader:
+        return Reader(self)
+
+    def latest(self, type_: str) -> dict:
+        return next(m for m in reversed(self.seen) if m["type"] == type_)
+
+
+async def host_room(bots: int = 2, **settings):
+    manager = fast_manager()
+    room = await manager.create(RoomSettings(**settings), bots)
+    client = Client()
+    host = await room.join("Host", client.send, host_token=room.host_token)
+    await room.sit(host, 0)
+    return manager, room, host, client
+
+
+async def guest(room, name: str, seat: int | None = None):
+    client = Client()
+    player = await room.join(name, client.send)
+    if seat is not None:
+        await room.sit(player, seat)
+    return player, client
 
 
 def visible_cards_ok(msg: dict) -> bool:
     """A message may only carry my own cards, the board and cards shown at showdown."""
     cards = set(CARD.findall(json.dumps(msg)))
-    allowed = set(msg.get("board", []))
+    allowed = set(msg.get("board", [])) | set(msg.get("rabbit_cards", []))
     allowed |= set(msg.get("my_hole_cards", []))
     for shown in (msg.get("shown_cards_at_showdown") or msg.get("shown_cards") or {}).values():
         allowed |= set(shown)
     return cards <= allowed
 
 
-async def play_hands(room, client, seat, hands, choose=None) -> list[dict]:
-    """Act as the human (calling or checking by default) until `hands` results arrive."""
+def call_or_check(msg) -> ActionKind:
+    return ActionKind.CALL if ActionKind.CALL in msg["legal_actions"] else ActionKind.CHECK
+
+
+async def autoplay(room, player, client, hands: int, choose=call_or_check) -> list[dict]:
+    """Play as `player` until `hands` results arrive. Rebuys when broke."""
     results = []
+    inbox = client.reader()
     while len(results) < hands:
-        msg = await client.next()
+        msg = await inbox.next()
         if msg["type"] == "hand_result":
             results.append(msg)
         elif msg["type"] == "state":
-            if msg["street"] == "waiting" and msg["my_stack"] == 0:
-                await room.handle_rebuy(seat, 2000)
-            if msg["to_act"] == seat:
-                kind = choose(msg) if choose else (
-                    ActionKind.CALL if ActionKind.CALL in msg["legal_actions"] else ActionKind.CHECK
-                )
+            if msg["street"] in ("complete", "waiting") and msg["my_stack"] == 0 and player.seat is not None:
+                await room.handle_rebuy(player, 2000)
+            if msg["to_act"] is not None and msg["to_act"] == player.seat:
+                kind = choose(msg)
                 amount = msg["min_raise"] if kind in (ActionKind.BET, ActionKind.RAISE) else 0
-                await room.handle_action(seat, kind, amount)
+                await room.handle_action(player, kind, amount)
     return results
 
 
-def test_human_plays_a_session_against_three_bots():
+async def wait_for_turn(room, seat: int, timeout: float = 5) -> None:
+    """Wait (on live room state, not old messages) until `seat` is on the clock."""
+    async def poll():
+        while not (room._turn and room._turn.seat == seat):
+            await asyncio.sleep(0.005)
+
+    await asyncio.wait_for(poll(), timeout)
+
+
+def run(coro):
+    asyncio.run(asyncio.wait_for(coro, timeout=60))
+
+
+# ---- a multi-player session ----
+
+
+def test_three_players_and_two_bots_play_a_session():
     async def scenario():
-        manager = fast_manager()
-        room = manager.create(RoomSettings(), bots=3)
-        client = Client()
-        seat = await room.join("Me", client.send)
-        assert seat == 0
-        room_msg = await client.next("room")
-        assert [s["name"] for s in room_msg["seats"]] == ["Me", "Ava", "Ben", "Cleo"]
-        assert all(s["is_bot"] is None for s in room_msg["seats"])  # bots not revealed
+        manager, room, host, host_client = await host_room(bots=2)
+        ana, ana_client = await guest(room, "Ana", 3)
+        raj, raj_client = await guest(room, "Raj", 4)
+        assert host.is_host and not ana.is_host
+        assert room.game.hand_count == 0  # nothing is dealt until the host starts
+        await room.start()
 
         rng = random.Random(3)
 
-        def mixed(msg):  # sometimes raise, sometimes fold, mostly call/check
-            legal = msg["legal_actions"]
-            roll = rng.random()
+        def mixed(msg):
+            legal, roll = msg["legal_actions"], rng.random()
             if roll < 0.15 and "raise" in legal:
                 return ActionKind.RAISE
             if roll < 0.15 and "bet" in legal:
                 return ActionKind.BET
             if roll < 0.3 and "fold" in legal:
                 return ActionKind.FOLD
-            return ActionKind.CALL if "call" in legal else ActionKind.CHECK
+            return call_or_check(msg)
 
-        results = await play_hands(room, client, seat, hands=40, choose=mixed)
-        assert [r["hand_id"] for r in results] == list(range(1, 41))
-        for r in results:
+        results = await asyncio.gather(
+            autoplay(room, host, host_client, 25, mixed),
+            autoplay(room, ana, ana_client, 25, mixed),
+            autoplay(room, raj, raj_client, 25, mixed),
+        )
+        assert results[0] == results[1] == results[2]  # everyone sees the same results
+        assert [r["hand_id"] for r in results[0]] == list(range(1, 26))
+        for r in results[0]:
             assert sum(r["net"].values()) == 0
-            assert sum(p["amount"] for p in r["pots"]) == sum(r["won"].values())
-        assert all(visible_cards_ok(m) for m in client.seen)
-        assert any(m["type"] == "state" and m["street"] == "river" for m in client.seen)
+        for client in (host_client, ana_client, raj_client):
+            assert all(visible_cards_ok(m) for m in client.seen)
+        room_msg = host_client.latest("room")
+        assert [s["name"] for s in room_msg["seats"]] == ["Host", "Ava", "Ben", "Ana", "Raj"]
+        assert all(s["is_bot"] is None for s in room_msg["seats"])  # bots not revealed
         await manager.close_all()
 
-    asyncio.run(scenario())
+    run(scenario())
 
 
-def test_actions_are_checked():
+def test_spectators_get_state_without_cards():
     async def scenario():
-        manager = fast_manager()
-        room = manager.create(RoomSettings(), bots=1)
-        client = Client()
-        seat = await room.join("Me", client.send)
-        state = await client.next("state")
-        while state["to_act"] != seat:
-            if state["to_act"] is not None:
-                with pytest.raises(RoomError) as e:
-                    await room.handle_action(seat, ActionKind.CALL, 0)
-                assert e.value.code == "not_your_turn"
-            state = await client.next("state")
-        # An illegal action gets an error and the seat is asked again.
-        await room.handle_action(seat, ActionKind.BET, 999_999)
-        error = await client.next("error")
-        assert error["code"] == "illegal_action"
-        assert room.game.to_act == seat
-        await room.handle_action(seat, ActionKind.FOLD, 0)
-        await client.next("hand_result")
+        manager, room, host, host_client = await host_room(bots=1)
+        watcher, watcher_client = await guest(room, "Watcher")
+        await room.start()
+        await autoplay(room, host, host_client, 3)
+        states = [m for m in watcher_client.seen if m["type"] == "state"]
+        assert states and all(m["my_seat"] is None and m["my_hole_cards"] == [] for m in states)
+        assert all(visible_cards_ok(m) for m in watcher_client.seen)
         await manager.close_all()
 
-    asyncio.run(scenario())
+    run(scenario())
 
 
-def test_disconnect_folds_and_frees_the_seat():
+# ---- reconnecting ----
+
+
+def test_refresh_mid_hand_reconnects_to_the_same_seat():
     async def scenario():
-        manager = fast_manager()
-        room = manager.create(RoomSettings(), bots=2)
-        client = Client()
-        seat = await room.join("Me", client.send)
-        state = await client.next("state")
-        while state["to_act"] != seat:
-            state = await client.next("state")
-        await room.leave(seat)
-        for _ in range(100):  # let the hand finish without us
-            await asyncio.sleep(0)
-            if not room.game.hand_in_progress:
-                break
-        await asyncio.sleep(0.01)
-        assert not room.game.hand_in_progress
-        assert seat not in room.game.seats and seat not in room.seats
-        hands = room.game.hand_count
+        manager, room, host, client = await host_room(bots=1)
+        welcome = client.latest("welcome")
+        await room.start()
+        state = await client.next("state", lambda m: m["to_act"] == 0)
+        cards = state["my_hole_cards"]
+
+        await room.leave(host, client.send)  # the page reloads
+        fresh = Client()
+        again = await room.join("Host", fresh.send, reconnect_token=welcome["reconnect_token"])
+        assert again is host and again.seat == 0
+        new_welcome = await fresh.next("welcome")
+        assert new_welcome["player_id"] == welcome["player_id"] and new_welcome["is_host"] is True
+        state = await fresh.next("state")
+        assert state["my_seat"] == 0 and state["my_hole_cards"] == cards
+        assert state["to_act"] == 0 and state["clock"]["seat"] == 0  # still my turn
+        await room.handle_action(again, call_or_check(state), 0)
+        await fresh.next("hand_result")
+        await manager.close_all()
+
+    run(scenario())
+
+
+def test_second_tab_replaces_the_first():
+    async def scenario():
+        manager, room, host, client = await host_room(bots=1)
+        token = client.latest("welcome")["reconnect_token"]
+        second = Client()
+        await room.join("Host", second.send, reconnect_token=token)
+        assert (await client.next("error"))["code"] == "replaced"
+        await room.leave(host, client.send)  # the old socket closing changes nothing
+        assert host.connected and host.send == second.send
+        await manager.close_all()
+
+    run(scenario())
+
+
+def test_bad_reconnect_token_makes_a_new_player():
+    async def scenario():
+        manager, room, host, _ = await host_room(bots=1)
+        other = await room.join("Mallory", Client().send, reconnect_token="not-a-real-token")
+        assert other is not host and other.seat is None
+        await manager.close_all()
+
+    run(scenario())
+
+
+# ---- the action clock ----
+
+
+def test_clock_uses_the_time_bank_then_checks_or_folds():
+    async def scenario():
+        manager, room, host, client = await host_room(bots=1)
+        await room.start()
+        state = await client.next("state", lambda m: m["to_act"] == 0)
+        assert state["clock"] == {"seat": 0, "action_left_s": pytest.approx(30, abs=1), "bank_left_s": 60}
+        # Do nothing: 30 s of action time, then the 60 s bank, then an automatic check/fold.
+        last = await client.next("state", lambda m: m["to_act"] != 0, timeout=3)
+        my_action = [a for a in last["action_log_this_hand"] if a["seat"] == 0][-1]
+        assert my_action["kind"] in ("check", "fold")
+        assert host.time_bank_s == pytest.approx(0, abs=2)
+
+        # With the bank spent, the next timeout comes after the action time alone.
+        state = await client.next("state", lambda m: m["to_act"] == 0, timeout=5)
+        assert state["clock"]["bank_left_s"] == pytest.approx(0, abs=2)
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        await client.next("state", lambda m: m["to_act"] != 0, timeout=3)
+        assert loop.time() - start < 0.55  # well under action time + a full bank (0.9 s)
+        await manager.close_all()
+
+    run(scenario())
+
+
+def test_away_player_skips_the_bank_and_sits_out_until_back():
+    async def scenario():
+        manager, room, host, host_client = await host_room(bots=1)
+        ana, ana_client = await guest(room, "Ana", 3)
+        token = ana_client.latest("welcome")["reconnect_token"]
+        await room.start()
+        host_task = asyncio.create_task(autoplay(room, host, host_client, 1000))
+
+        await wait_for_turn(room, 3)
+        watch = host_client.reader()
+        await room.leave(ana, ana_client.send)
+        assert host_client.latest("room")["seats"][-1] == {"seat": 3, "name": "Ana", "is_bot": None, "away": True}
+        await watch.next("hand_result", timeout=5)
+        assert ana.time_bank_s == 60  # timed out without touching the bank
+
+        # Next hand Ana is not dealt in, but keeps her seat and chips.
+        state = await watch.next("state", lambda m: m["street"] == "preflop")
+        assert {p["seat"]: p["status"] for p in state["players"]}[3] == "out"
+        assert room.seats[3].player is ana
+
+        back = Client()
+        await room.join("Ana", back.send, reconnect_token=token)
+        await back.next("state", lambda m: m["street"] == "preflop" and m["my_hole_cards"], timeout=5)
+        host_task.cancel()
+        await manager.close_all()
+
+    run(scenario())
+
+
+# ---- seating ----
+
+
+def test_stand_mid_hand_folds_and_frees_the_seat_after():
+    async def scenario():
+        manager, room, host, host_client = await host_room(bots=1)
+        ana, ana_client = await guest(room, "Ana", 3)
+        await room.start()
+        host_task = asyncio.create_task(autoplay(room, host, host_client, 1000))
+        await wait_for_turn(room, 3)
+        watch = ana_client.reader()
+        await room.stand(ana)
+        result = await watch.next("hand_result")
+        assert result["net"]["3"] <= 0
+        await watch.next("room", lambda m: all(s["seat"] != 3 for s in m["seats"]))
+        assert ana.seat is None and 3 not in room.game.seats
+        host_task.cancel()
+        await manager.close_all()
+
+    run(scenario())
+
+
+def test_seat_rules():
+    async def scenario():
+        manager, room, host, _ = await host_room(bots=1)
+        ana, _ = await guest(room, "Ana")
+        with pytest.raises(RoomError) as e:
+            await room.sit(ana, 1)
+        assert e.value.code == "seat_taken"
+        with pytest.raises(RoomError) as e:
+            await room.sit(ana, 9)
+        assert e.value.code == "bad_seat"
+        with pytest.raises(RoomError) as e:
+            await room.sit(host, 5)
+        assert e.value.code == "already_seated"
+        with pytest.raises(RoomError):
+            await room.stand(ana)  # not seated
+        await manager.close_all()
+
+    run(scenario())
+
+
+def test_seat_approval():
+    async def scenario():
+        manager, room, host, host_client = await host_room(bots=1, seat_approval=True)
+        ana, ana_client = await guest(room, "Ana")
+        await room.sit(ana, 4)
+        assert ana.seat is None
+        room_msg = await host_client.next("room", lambda m: m["pending"])
+        assert room_msg["pending"] == [{"player_id": ana.id, "name": "Ana", "seat": 4, "buy_in": 2000}]
+        await room.approve(ana.id)
+        assert ana.seat == 4 and not room.pending
+
+        bo, _ = await guest(room, "Bo")
+        await room.sit(bo, 5)
+        await room.deny(bo.id)
+        assert bo.seat is None and not room.pending
+        with pytest.raises(RoomError):
+            await room.approve(bo.id)
+        await manager.close_all()
+
+    run(scenario())
+
+
+# ---- host controls ----
+
+
+def test_start_pause_resume():
+    async def scenario():
+        manager, room, host, client = await host_room(bots=1)
         await asyncio.sleep(0.05)
-        assert room.game.hand_count == hands  # bots don't play on alone
+        assert room.game.hand_count == 0
+        with pytest.raises(RoomError):
+            await room.resume()
+        await room.start()
+        with pytest.raises(RoomError):
+            await room.start()
+        task = asyncio.create_task(autoplay(room, host, client, 1000))
+        await client.next("hand_result")
+        await room.pause()
+        while room.game.hand_in_progress:  # at most the hand in progress finishes
+            await asyncio.sleep(0.01)
+        count = room.game.hand_count
+        await asyncio.sleep(0.1)
+        assert room.game.hand_count == count and client.latest("room")["status"] == "paused"
+        watch = client.reader()
+        await room.resume()
+        await watch.next("state", lambda m: m["hand_id"] == count + 1)
+        task.cancel()
         await manager.close_all()
 
-    asyncio.run(scenario())
+    run(scenario())
+
+
+def test_update_settings():
+    async def scenario():
+        manager, room, host, client = await host_room(bots=1)
+        await room.update_settings({"small_blind": 50, "big_blind": 100, "reveal_bots": True})
+        msg = client.latest("room")
+        assert msg["settings"]["big_blind"] == 100
+        assert [s["is_bot"] for s in msg["seats"]] == [False, True]
+        with pytest.raises(RoomError):
+            await room.update_settings({"big_blind": 10})  # below the small blind
+        with pytest.raises(RoomError):
+            await room.update_settings({"max_seats": 1})
+        await room.add_bot(5)
+        with pytest.raises(RoomError):
+            await room.update_settings({"max_seats": 4})  # seat 5 is taken
+        assert room.settings.big_blind == 100 and room.settings.max_seats == 9
+        await room.start()
+        state = await client.next("state", lambda m: m["street"] == "preflop")
+        assert state["big_blind"] == 100
+        await manager.close_all()
+
+    run(scenario())
+
+
+def test_bots_kick_and_set_stack():
+    async def scenario():
+        manager, room, host, client = await host_room(bots=1)
+        await room.add_bot(2, "nit")
+        assert room.seats[2].personality.name == "nit"
+        with pytest.raises(RoomError):
+            await room.add_bot(2)
+        with pytest.raises(RoomError):
+            await room.add_bot(3, "shark")
+        await room.remove_bot(2)
+        assert 2 not in room.seats
+        with pytest.raises(RoomError):
+            await room.remove_bot(0)  # a human, not a bot
+
+        await room.set_stack(1, 5000)
+        assert room.game.seats[1].stack == 5000
+
+        ana, ana_client = await guest(room, "Ana", 3)
+        with pytest.raises(RoomError):
+            await room.kick(host, 0)  # can't kick yourself
+        await room.kick(host, 3)
+        assert (await ana_client.next("error"))["code"] == "kicked"
+        assert ana.seat is None and 3 not in room.seats
+        await manager.close_all()
+
+    run(scenario())
+
+
+def test_host_changes_during_a_hand_wait_for_it_to_end():
+    async def scenario():
+        manager, room, host, host_client = await host_room(bots=1)
+        ana, ana_client = await guest(room, "Ana", 3)
+        await room.start()
+        host_task = asyncio.create_task(autoplay(room, host, host_client, 1000))
+        await wait_for_turn(room, 3)
+        watch = host_client.reader()
+        hand_id = room.game.hand_count
+        await room.set_stack(1, 7777)  # the bot is in this hand
+        assert room.game.seats[1].stack != 7777
+        await room.kick(host, 3)  # Ana is folded at once
+        result = await watch.next("hand_result")
+        assert result["hand_id"] == hand_id
+        state = await watch.next("state", lambda m: m["hand_id"] == hand_id + 1)
+        bot = next(p for p in state["players"] if p["seat"] == 1)
+        assert bot["stack"] + bot["bet_this_street"] == 7777  # blinds already posted
+        assert 3 not in {p["seat"] for p in state["players"]}
+        host_task.cancel()
+        await manager.close_all()
+
+    run(scenario())
 
 
 def test_bots_wait_for_a_human():
     async def scenario():
         manager = fast_manager()
-        room = manager.create(RoomSettings(), bots=3)
+        room = await manager.create(RoomSettings(), bots=3)
+        await room.start()
         await asyncio.sleep(0.05)
         assert room.game.hand_count == 0
         await manager.close_all()
 
-    asyncio.run(scenario())
+    run(scenario())
+
+
+def test_actions_are_checked():
+    async def scenario():
+        manager, room, host, client = await host_room(bots=1)
+        await room.start()
+        state = await client.next("state")
+        while state["to_act"] != 0:
+            if state["to_act"] is not None:
+                with pytest.raises(RoomError) as e:
+                    await room.handle_action(host, ActionKind.CALL, 0)
+                assert e.value.code == "not_your_turn"
+            state = await client.next("state")
+        with pytest.raises(RoomError) as e:
+            await room.handle_action(host, ActionKind.RAISE, 999_999)
+        assert e.value.code == "illegal_action"
+        with pytest.raises(RoomError):
+            await room.handle_action(host, ActionKind.CHECK if "call" in state["legal_actions"] else ActionKind.FOLD, 0)
+        await room.handle_action(host, call_or_check(state), 0)
+        await manager.close_all()
+
+    run(scenario())
 
 
 def test_rebuy_rules():
     async def scenario():
-        manager = fast_manager()
-        room = manager.create(RoomSettings(allow_rebuy=False), bots=1)
+        manager, room, host, _ = await host_room(bots=1, max_buy_in=3000)
         with pytest.raises(RoomError):
-            await room.handle_rebuy(1, 100)
-        room = manager.create(RoomSettings(), bots=1)
+            await room.handle_rebuy(host, 1001)  # would go past the max buy-in
+        await room.handle_rebuy(host, 500)
+        assert room.game.seats[0].stack == 2500
+        watcher, _ = await guest(room, "Watcher")
         with pytest.raises(RoomError):
-            await room.handle_rebuy(1, 2001)  # more than a starting stack
-        await room.handle_rebuy(1, 500)
-        assert room.game.seats[1].stack == 2500
+            await room.handle_rebuy(watcher, 100)  # no seat
+        await room.update_settings({"allow_rebuy": False})
+        with pytest.raises(RoomError):
+            await room.handle_rebuy(host, 100)
         await manager.close_all()
 
-    asyncio.run(scenario())
+    run(scenario())
 
 
-def test_room_full():
+def test_buy_in_range_on_sit():
     async def scenario():
-        manager = fast_manager()
-        room = manager.create(RoomSettings(max_seats=2), bots=1)
-        await room.join("A", Client().send)
-        with pytest.raises(RoomError) as e:
-            await room.join("B", Client().send)
-        assert e.value.code == "room_full"
+        manager, room, host, _ = await host_room(bots=1, min_buy_in=1000, max_buy_in=4000)
+        ana, _ = await guest(room, "Ana")
+        for bad in (999, 4001):
+            with pytest.raises(RoomError):
+                await room.sit(ana, 3, bad)
+        await room.sit(ana, 3, 4000)
+        assert room.game.seats[3].stack == 4000
+        with pytest.raises(RoomError):
+            await room.handle_rebuy(ana, 1)  # already at the max
         await manager.close_all()
 
-    asyncio.run(scenario())
+    run(scenario())
 
 
 def test_think_time():

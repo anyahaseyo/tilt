@@ -9,6 +9,7 @@ from app.engine.types import Action, ActionKind, SeatView
 
 from .equity import DEFAULT_SIMS, estimate_equity
 from .personality import Personality
+from .omaha import plo_percentile
 from .preflop import percentile
 
 RAISES = (ActionKind.BET, ActionKind.RAISE, ActionKind.ALL_IN)
@@ -36,7 +37,8 @@ def decide(
 
 def _preflop(view: SeatView, p: Personality, rng: random.Random) -> Action:
     bb = view.big_blind
-    pct = percentile(view.my_hole_cards)
+    cards = view.my_hole_cards
+    pct = plo_percentile(cards) if len(cards) == 4 else percentile(cards)
     pos = _position_factor(view)
     vpip = _clamp01(p.vpip * pos)
     pfr = min(vpip, _clamp01(p.pfr * pos))

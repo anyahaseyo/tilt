@@ -1,20 +1,22 @@
-"""HTTP endpoint to create a room, and the per-room WebSocket."""
+"""HTTP endpoints to create and look up rooms, and the per-room WebSocket."""
 
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.engine.settings import RoomSettings
-from app.rooms.room import RoomError, RoomManager, error_message
+from app.rooms.room import Player, Room, RoomError, RoomManager, error_message
 
-from .messages import ActionMessage, Join, Rebuy, client_message
+from . import messages as m
 
 router = APIRouter()
 
 
 class CreateRoom(BaseModel):
-    bots: Annotated[int, Field(ge=0, le=8)] = 3
+    model_config = ConfigDict(extra="forbid")
+    bots: Annotated[int, Field(ge=0, le=8)] = 2
+    settings: m.SettingsChanges = m.SettingsChanges()
 
 
 def get_rooms(request_or_ws: Request | WebSocket) -> RoomManager:
@@ -24,10 +26,24 @@ def get_rooms(request_or_ws: Request | WebSocket) -> RoomManager:
 @router.post("/rooms")
 async def create_room(body: CreateRoom, request: Request) -> dict[str, Any]:
     try:
-        room = get_rooms(request).create(RoomSettings(), body.bots)
+        settings = RoomSettings(**body.settings.model_dump(exclude_none=True))
+        room = await get_rooms(request).create(settings, body.bots)
+    except ValueError as e:
+        raise HTTPException(400, detail={"code": "bad_settings", "message": str(e)}) from e
     except RoomError as e:
         raise HTTPException(400, detail={"code": e.code, "message": e.message}) from e
-    return {"room_id": room.id}
+    # The host token is a secret: whoever joins with it gets the host controls.
+    return {"room_id": room.id, "host_token": room.host_token}
+
+
+@router.get("/rooms/{room_id}")
+async def room_info(room_id: str, request: Request) -> dict[str, Any]:
+    try:
+        room = get_rooms(request).get(room_id)
+    except RoomError as e:
+        raise HTTPException(404, detail={"code": e.code, "message": e.message}) from e
+    return {"room_id": room.id, "status": room.status, "seats_taken": len(room.seats),
+            "max_seats": room.settings.max_seats}
 
 
 @router.websocket("/rooms/{room_id}/ws")
@@ -40,35 +56,71 @@ async def room_socket(websocket: WebSocket, room_id: str) -> None:
         await websocket.close()
         return
 
-    seat: int | None = None
+    send = websocket.send_json
+    player: Player | None = None
     try:
         while True:
             raw = await websocket.receive_json()
             try:
-                msg = client_message.validate_python(raw)
+                msg = m.client_message.validate_python(raw)
             except ValidationError as e:
-                await websocket.send_json(error_message("bad_message", _first_error(e)))
+                await send(error_message("bad_message", _first_error(e)))
                 continue
+            if player is not None and player.send != send:
+                await send(error_message("replaced", "You opened this table somewhere else."))
+                break
             try:
-                if isinstance(msg, Join):
-                    if seat is not None:
-                        raise RoomError("already_joined", "you already have a seat")
-                    seat = await room.join(msg.name, websocket.send_json)
-                elif seat is None:
+                if isinstance(msg, m.Join):
+                    if player is not None:
+                        raise RoomError("already_joined", "you already joined")
+                    player = await room.join(msg.name, send, msg.reconnect_token, msg.host_token)
+                elif player is None:
                     raise RoomError("not_joined", "send join first")
-                elif isinstance(msg, ActionMessage):
-                    await room.handle_action(seat, msg.kind, msg.amount)
-                elif isinstance(msg, Rebuy):
-                    await room.handle_rebuy(seat, msg.amount)
+                else:
+                    await dispatch(room, player, msg)
             except RoomError as e:
-                await websocket.send_json(error_message(e.code, e.message))
+                await send(error_message(e.code, e.message))
     except (WebSocketDisconnect, RuntimeError):
         pass
     except ValueError:  # not JSON
         await websocket.close(code=1003)
     finally:
-        if seat is not None:
-            await room.leave(seat)
+        if player is not None:
+            await room.leave(player, send)
+
+
+async def dispatch(room: Room, player: Player, msg: Any) -> None:
+    if isinstance(msg, m.HOST_ONLY):
+        room.require_host(player)
+    match msg:
+        case m.Sit(seat=seat, buy_in=buy_in):
+            await room.sit(player, seat, buy_in)
+        case m.Stand():
+            await room.stand(player)
+        case m.ActionMessage(kind=kind, amount=amount):
+            await room.handle_action(player, kind, amount)
+        case m.Rebuy(amount=amount):
+            await room.handle_rebuy(player, amount)
+        case m.UpdateSettings(settings=changes):
+            await room.update_settings(changes.model_dump(exclude_none=True))
+        case m.AddBot(seat=seat, profile_id=profile):
+            await room.add_bot(seat, profile)
+        case m.RemoveBot(seat=seat):
+            await room.remove_bot(seat)
+        case m.Kick(seat=seat):
+            await room.kick(player, seat)
+        case m.SetStack(seat=seat, amount=amount):
+            await room.set_stack(seat, amount)
+        case m.Approve(player_id=pid):
+            await room.approve(pid)
+        case m.Deny(player_id=pid):
+            await room.deny(pid)
+        case m.Start():
+            await room.start()
+        case m.Pause():
+            await room.pause()
+        case m.Resume():
+            await room.resume()
 
 
 def _first_error(e: ValidationError) -> str:

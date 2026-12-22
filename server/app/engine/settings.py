@@ -2,7 +2,8 @@
 
 from dataclasses import dataclass
 
-SUPPORTED_VARIANTS = ("NLHE",)
+SUPPORTED_VARIANTS = ("NLHE", "PLO")
+HOLE_CARDS = {"NLHE": 2, "PLO": 4}
 
 
 @dataclass
@@ -24,6 +25,16 @@ class RoomSettings:
     seat_approval: bool = False
     bot_fill: bool = False
     reveal_bots: bool = False
+    rabbit_hunting: bool = False  # show the board that would have come after an early end
+    min_buy_in: int = 0  # 0 means the starting stack
+    max_buy_in: int = 0  # 0 means the starting stack; rebuys can top up to this
+
+    def buy_in_range(self) -> tuple[int, int]:
+        return (self.min_buy_in or self.starting_stack, self.max_buy_in or self.starting_stack)
+
+    @property
+    def hole_cards(self) -> int:
+        return HOLE_CARDS[self.variant]
 
     def validate(self) -> None:
         """Raise ValueError if the settings are inconsistent or not supported yet."""
@@ -37,6 +48,11 @@ class RoomSettings:
             raise ValueError("ante cannot be negative")
         if self.starting_stack <= 0:
             raise ValueError("starting_stack must be positive")
+        if self.min_buy_in < 0 or self.max_buy_in < 0:
+            raise ValueError("buy-ins cannot be negative")
+        lo, hi = self.buy_in_range()
+        if not lo <= self.starting_stack <= hi:
+            raise ValueError("starting_stack must be between min_buy_in and max_buy_in")
         if not 2 <= self.max_seats <= 9:
             raise ValueError("max_seats must be between 2 and 9")
         if self.action_time_s <= 0 or self.time_bank_s < 0:

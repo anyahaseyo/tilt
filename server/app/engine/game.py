@@ -7,10 +7,11 @@ outbound state is built by view_for_seat so no seat sees another's hole cards.
 import random
 from dataclasses import dataclass
 
-from pokerkit import Automation, Mode, NoLimitTexasHoldem, State
+from pokerkit import Automation, Mode, NoLimitTexasHoldem, PotLimitOmahaHoldem, State
 from pokerkit.state import ChipsPulling, ChipsPushing, HoleCardsShowingOrMucking
 
 from .cards import Deck
+from .hand_name import best_hand
 from .settings import RoomSettings
 from .types import (
     Action,
@@ -24,6 +25,7 @@ from .types import (
 )
 
 STREETS = ("preflop", "flop", "turn", "river")
+VARIANTS = {"NLHE": NoLimitTexasHoldem, "PLO": PotLimitOmahaHoldem}
 
 AUTOMATIONS = (
     Automation.ANTE_POSTING,
@@ -43,6 +45,7 @@ class TableSeat:
     name: str
     stack: int
     is_bot: bool = False
+    sitting_out: bool = False  # keeps the seat but is not dealt in
 
 
 @dataclass
@@ -56,6 +59,9 @@ class _Hand:
     small_blind: int
     big_blind: int
     log: list[LoggedAction]
+    variant: str = "NLHE"
+    rabbit_hunting: bool = False
+    rabbit: tuple[str, ...] = ()
 
 
 class Game:
@@ -82,12 +88,27 @@ class Game:
             raise ValueError("stack cannot be negative")
         self.seats[seat] = TableSeat(name, stack, is_bot)
 
+    def in_hand(self, seat: int) -> bool:
+        """True if `seat` was dealt into the hand in progress."""
+        return self._hand is not None and seat in self._hand.order
+
     def stand(self, seat: int) -> None:
-        self._require_between_hands()
+        self._require_not_in_hand(seat)
         del self.seats[seat]
 
+    def set_sitting_out(self, seat: int, sitting_out: bool) -> None:
+        """A seat that sits out keeps its place and chips but is not dealt in."""
+        self.seats[seat].sitting_out = sitting_out
+
+    def set_stack(self, seat: int, amount: int) -> None:
+        """Host override of a seat's chips, outside any hand that seat is in."""
+        self._require_not_in_hand(seat)
+        if amount < 0:
+            raise ValueError("stack cannot be negative")
+        self.seats[seat].stack = amount
+
     def rebuy(self, seat: int, amount: int) -> None:
-        self._require_between_hands()
+        self._require_not_in_hand(seat)
         if not self.settings.allow_rebuy:
             raise ValueError("rebuys are off")
         if amount <= 0:
@@ -119,7 +140,7 @@ class Game:
         """Move the button, post blinds and deal. Returns the new hand id."""
         self._require_between_hands()
         self.settings.validate()
-        eligible = sorted(seat for seat, s in self.seats.items() if s.stack > 0)
+        eligible = sorted(seat for seat, s in self.seats.items() if s.stack > 0 and not s.sitting_out)
         if len(eligible) < 2:
             raise ValueError("need at least two players with chips")
 
@@ -130,7 +151,7 @@ class Game:
         order = eligible[i + 1 :] + eligible[: i + 1]
 
         s = self.settings
-        state = NoLimitTexasHoldem.create_state(
+        state = VARIANTS[s.variant].create_state(
             AUTOMATIONS,
             True,  # ante trimming
             s.ante,
@@ -143,7 +164,7 @@ class Game:
         deck = deck or Deck(self.rng)
         holes = {}
         for seat in order:
-            cards = deck.hole_cards(seat)
+            cards = deck.hole_cards(seat, s.hole_cards)
             state.deal_hole("".join(cards))
             holes[seat] = tuple(cards)
 
@@ -158,6 +179,8 @@ class Game:
             small_blind=s.small_blind,
             big_blind=s.big_blind,
             log=[],
+            variant=s.variant,
+            rabbit_hunting=s.rabbit_hunting,
         )
         self.last_result = None
         self._advance()
@@ -244,17 +267,20 @@ class Game:
         legal = self._legal(state) if my_turn else _Legal((), 0, None, None)
         pots = [p.amount for p in state.pots]
         mine = seat in index
+        my_cards = hand.holes[seat] if mine and seat in self.seats else ()
+        board = self._board(state)
         return SeatView(
             hand_id=hand.hand_id,
+            variant=hand.variant,
             street="complete" if complete else STREETS[state.street_index],
-            board=self._board(state),
+            board=board,
             pot=state.total_pot_amount,
             side_pots=tuple(pots[1:]),
             button=self.button,
             small_blind=hand.small_blind,
             big_blind=hand.big_blind,
             my_seat=seat,
-            my_hole_cards=hand.holes[seat] if mine and seat in self.seats else (),
+            my_hole_cards=my_cards,
             my_stack=(
                 state.stacks[index[seat]]
                 if mine and not complete
@@ -268,6 +294,8 @@ class Game:
             max_raise=legal.max_raise,
             action_log_this_hand=tuple(hand.log),
             shown_cards_at_showdown=self._shown_cards(hand),
+            rabbit_cards=hand.rabbit if complete else (),
+            my_best_hand=best_hand(my_cards, board),
         )
 
     # ---- internals ----
@@ -275,6 +303,12 @@ class Game:
     def _require_between_hands(self) -> None:
         if self._hand is not None:
             raise ValueError("not allowed during a hand")
+
+    def _require_not_in_hand(self, seat: int) -> None:
+        if seat not in self.seats:
+            raise ValueError(f"seat {seat} is empty")
+        if self.in_hand(seat):
+            raise ValueError("not allowed while this seat is in a hand")
 
     @staticmethod
     def _next_seat(current: int | None, eligible: list[int]) -> int:
@@ -348,6 +382,8 @@ class Game:
         for i, seat in enumerate(hand.order):
             self.seats[seat].stack = state.stacks[i]
             net[seat] = state.stacks[i] - hand.start_stacks[seat]
+        if hand.rabbit_hunting:
+            hand.rabbit = self._rabbit(hand)
         self.last_result = HandResult(
             hand_id=hand.hand_id,
             board=self._board(state),
@@ -356,9 +392,27 @@ class Game:
             returned=returned,
             net=net,
             shown_cards=self._shown_cards(hand),
+            rabbit_cards=hand.rabbit,
+            hand_names={
+                seat: best_hand(cards, self._board(state)).name
+                for seat, cards in self._shown_cards(hand).items()
+            },
         )
         self._last_hand = hand
         self._hand = None
+
+    def _rabbit(self, hand: _Hand) -> tuple[str, ...]:
+        """The board cards that would have come, dealt the same way (burn, then deal)."""
+        dealt = len(self._board(hand.state))
+        cards: list[str] = []
+        for street_cards in (3, 1, 1):
+            if dealt >= street_cards:
+                dealt -= street_cards
+                continue
+            hand.deck.burn()
+            cards += hand.deck.board(street_cards)
+            dealt = 0
+        return tuple(cards)
 
     @staticmethod
     def _shown_cards(hand: _Hand) -> dict[int, tuple[str, ...]]:
@@ -376,6 +430,7 @@ class Game:
         )
         return SeatView(
             hand_id=0,
+            variant=self.settings.variant,
             street="waiting",
             board=(),
             pot=0,

@@ -28,8 +28,8 @@ class Deck:
         drawn, self._cards = self._cards[:n], self._cards[n:]
         return drawn
 
-    def hole_cards(self, seat: int) -> list[str]:
-        return self._draw(2)
+    def hole_cards(self, seat: int, n: int = 2) -> list[str]:
+        return self._draw(n)
 
     def burn(self) -> str:
         return self._draw(1)[0]
@@ -52,8 +52,11 @@ class RiggedDeck(Deck):
             raise ValueError("rigged cards must be distinct, valid cards")
         self._cards = [c for c in FULL_DECK if c not in used]
 
-    def hole_cards(self, seat: int) -> list[str]:
-        return self._holes.pop(seat, None) or self._draw(2)
+    def hole_cards(self, seat: int, n: int = 2) -> list[str]:
+        cards = self._holes.pop(seat, None) or self._draw(n)
+        if len(cards) != n:
+            raise ValueError(f"seat {seat} was rigged {len(cards)} cards, the game deals {n}")
+        return cards
 
     def board(self, n: int) -> list[str]:
         take, self._board = self._board[:n], self._board[n:]

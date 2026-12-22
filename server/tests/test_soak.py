@@ -37,7 +37,13 @@ def test_thousand_bot_hands_six_handed():
 
 @pytest.mark.parametrize(
     "players, settings",
-    [(2, {}), (3, {"ante": 5}), (9, {"starting_stack": 400})],  # short stacks force many all-ins
+    [
+        (2, {}),
+        (3, {"ante": 5}),
+        (9, {"starting_stack": 400}),  # short stacks force many all-ins
+        (6, {"variant": "PLO"}),
+        (4, {"variant": "PLO", "starting_stack": 300, "rabbit_hunting": True}),
+    ],
 )
 def test_bot_hands_other_table_sizes(players, settings):
     asyncio.run(soak(players=players, hands=300, seed=players, **settings))
