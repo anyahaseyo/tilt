@@ -51,12 +51,14 @@ class BotSeat:
         self.think_range = think_range
         # A separate stream, so turning delays on or off doesn't change decisions.
         self._think_rng = random.Random(rng.random())
+        self.last_trace: dict = {}  # why the last action was chosen (released after the hand)
 
     async def act(self, view: SeatView) -> Action:
         delay = think_time(self._think_rng, self.think_range)
         if delay:
             await asyncio.sleep(delay)
-        return decide(view, self.personality, self.rng, sims=self.sims)
+        self.last_trace = {}
+        return decide(view, self.personality, self.rng, sims=self.sims, trace=self.last_trace)
 
 
 async def play_hand(

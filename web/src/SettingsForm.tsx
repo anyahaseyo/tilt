@@ -173,6 +173,12 @@ export function SettingsForm({ value: s, onChange, minSeats = 2 }: Props) {
           onChange={(v) => set("seat_approval", v)}
         />
         <Toggle
+          label="Show bot thinking"
+          hint="After each hand, everyone can see why the bots acted. This also tells you who the bots are."
+          checked={s.show_bot_thinking}
+          onChange={(v) => set("show_bot_thinking", v)}
+        />
+        <Toggle
           label="Reveal bots"
           hint="Mark which seats are bots. Off: spot them yourself."
           checked={s.reveal_bots}

@@ -66,6 +66,7 @@ class SettingsChanges(_Message):
     bot_fill: bool | None = None
     reveal_bots: bool | None = None
     rabbit_hunting: bool | None = None
+    show_bot_thinking: bool | None = None
     min_buy_in: Annotated[int, Field(ge=0, le=10**9)] | None = None
     max_buy_in: Annotated[int, Field(ge=0, le=10**9)] | None = None
 

@@ -91,6 +91,7 @@ export interface RoomSettings {
   rabbit_hunting: boolean;
   seat_approval: boolean;
   reveal_bots: boolean;
+  show_bot_thinking: boolean;
 }
 
 export type RoomStatus = "waiting" | "running" | "paused";
@@ -124,11 +125,68 @@ export interface Welcome {
   is_host: boolean;
 }
 
+/** Why a bot acted, released after the hand. Numbers present depend on the street. */
+export interface BotDecision {
+  seat: number;
+  name: string;
+  street: Street;
+  action: { kind: ActionKind; amount: number };
+  pot: number;
+  spot?: string;
+  reason?: string;
+  adjusted?: string;
+  rolls?: string[];
+  hand_top_pct?: number;
+  play_top_pct?: number;
+  raise_top_pct?: number;
+  position_factor?: number;
+  equity_pct?: number;
+  pot_odds_pct?: number;
+  strong_pct?: number;
+  opponents?: number;
+}
+
+export interface PlayerStats {
+  hands: number;
+  vpip_pct: number | null;
+  pfr_pct: number | null;
+  aggression: number | null;
+  wtsd_pct: number | null;
+  won_pct: number | null;
+  net: number;
+}
+
+export interface BotProfile {
+  style: string;
+  vpip_pct: number;
+  pfr_pct: number;
+  aggression: number;
+  bluff_pct: number;
+  cbet_pct: number;
+}
+
+export interface Insights {
+  hand_id: number;
+  decisions: BotDecision[];
+  bots: Record<string, BotProfile>;
+  stats: Record<string, PlayerStats>;
+}
+
+/** A finished hand as the client saw it, for the hand log. */
+export interface HandRecord {
+  hand_id: number;
+  board: string[];
+  actions: LoggedAction[];
+  names: Record<number, string>;
+  result: HandResult;
+}
+
 export type ServerMessage =
   | ({ type: "state" } & SeatView)
   | ({ type: "hand_result" } & HandResult)
   | ({ type: "room" } & RoomInfo)
   | ({ type: "welcome" } & Welcome)
+  | ({ type: "insights" } & Insights)
   | { type: "error"; code: string; message: string };
 
 export const ARCHETYPES = ["nit", "rock", "tag", "lag", "calling_station", "maniac", "fish"] as const;

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { hostToken, reconnectToken, saveReconnectToken } from "@/lib/storage";
-import type { ActionKind, HandResult, RoomInfo, RoomSettings, SeatView, ServerMessage, Welcome } from "./types";
+import type { ActionKind, HandRecord, HandResult, Insights, RoomInfo, RoomSettings, SeatView, ServerMessage, Welcome } from "./types";
 
 export type Connection = "connecting" | "open" | "closed" | "ended";
 
@@ -28,7 +28,10 @@ export function useRoom(roomId: string, name: string) {
   const [me, setMe] = useState<Welcome | null>(null);
   const [connection, setConnection] = useState<Connection>("connecting");
   const [ended, setEnded] = useState<string | null>(null);
+  const [insights, setInsights] = useState<Insights[]>([]);
+  const [history, setHistory] = useState<HandRecord[]>([]);
   const socket = useRef<WebSocket | null>(null);
+  const latestView = useRef<SeatView | null>(null);
 
   useEffect(() => {
     let stopped = false;
@@ -58,11 +61,27 @@ export function useRoom(roomId: string, name: string) {
             setMe(msg);
             break;
           case "state":
+            latestView.current = msg;
             setView(msg);
             setViewAt(performance.now());
             break;
-          case "hand_result":
+          case "hand_result": {
             setResult(msg);
+            const v = latestView.current;
+            if (v && v.hand_id === msg.hand_id) {
+              const record: HandRecord = {
+                hand_id: msg.hand_id,
+                board: msg.board,
+                actions: v.action_log_this_hand,
+                names: Object.fromEntries(v.players.map((p) => [p.seat, p.name])),
+                result: msg,
+              };
+              setHistory((h) => [record, ...h.filter((r) => r.hand_id !== record.hand_id)].slice(0, 50));
+            }
+            break;
+          }
+          case "insights":
+            setInsights((list) => [msg, ...list.filter((i) => i.hand_id !== msg.hand_id)].slice(0, 50));
             break;
           case "room":
             setRoom(msg);
@@ -123,7 +142,7 @@ export function useRoom(roomId: string, name: string) {
   const shownResult = result && view && result.hand_id === view.hand_id ? result : null;
   const isHost = me !== null && room !== null && room.host_id === me.player_id;
 
-  return { view, viewAt, room, result: shownResult, me, isHost, connection, ended, ...commands };
+  return { view, viewAt, room, result: shownResult, me, isHost, connection, ended, insights, history, ...commands };
 }
 
 export type RoomApi = ReturnType<typeof useRoom>;

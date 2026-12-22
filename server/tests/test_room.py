@@ -536,3 +536,35 @@ def test_think_time():
     assert min(times) >= 0.5 and max(times) < 5.5
     assert 2.3 < sum(times) / len(times) < 2.7
     assert think_time(rng, (0.0, 0.0)) == 0.0
+
+
+def test_insights_come_after_the_hand_and_only_when_allowed():
+    async def scenario():
+        manager, room, host, client = await host_room(bots=2, show_bot_thinking=True)
+        await room.start()
+        watch = client.reader()
+        await autoplay(room, host, client, 3)
+        for _ in range(3):
+            await watch.next("insights")
+        seen = [m["type"] for m in client.seen]
+        insights = [m for m in client.seen if m["type"] == "insights"]
+        assert len(insights) >= 3
+        for msg in insights:
+            # Released right after that hand's result, never before.
+            i = client.seen.index(msg)
+            assert seen[i - 1] == "hand_result" and client.seen[i - 1]["hand_id"] == msg["hand_id"]
+            assert visible_cards_ok(msg)  # no hole cards in insights
+        last = insights[-1]
+        assert last["stats"]["Host"]["hands"] >= 3
+        assert set(last["bots"]) == {s.name for s in room.seats.values() if s.name != "Host"}
+        bot_decisions = [d for m in insights for d in m["decisions"]]
+        assert bot_decisions and all(d["reason"] and d["name"] != "Host" for d in bot_decisions)
+
+        await room.update_settings({"show_bot_thinking": False})
+        watch = client.reader()
+        await autoplay(room, host, client, 2)
+        msg = await watch.next("insights")
+        assert msg["decisions"] == [] and msg["bots"] == {} and msg["stats"]
+        await manager.close_all()
+
+    run(scenario())

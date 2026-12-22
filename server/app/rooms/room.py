@@ -19,9 +19,10 @@ from typing import Any
 from app.bots.decide import legalize
 from app.bots.equity import DEFAULT_SIMS
 from app.bots.personality import ARCHETYPES, random_personality
+from app.data.stats import SessionStats
 from app.engine.game import Game
 from app.engine.settings import RoomSettings
-from app.engine.types import Action, ActionKind, IllegalAction, SeatView
+from app.engine.types import Action, ActionKind, HandResult, IllegalAction, SeatView
 
 from .seats import THINK_RANGE_S, BotSeat, Seat
 
@@ -157,6 +158,7 @@ class Room:
         self.status = "waiting"  # "waiting" for the host to start, "running" or "paused"
         self.pending: dict[str, tuple[int, int]] = {}  # player id -> (seat, buy-in) awaiting approval
         self.leaving: set[int] = set()  # seats to free once the hand ends
+        self.stats = SessionStats()  # measured from every hand this room plays
         self._queued = _Queued()
         self._turn: Turn | None = None
         self._wake = asyncio.Event()
@@ -459,6 +461,7 @@ class Room:
 
     async def play_hand(self) -> None:
         self.game.start_hand()
+        decisions: list[dict[str, Any]] = []
         while self.game.hand_in_progress:
             seat = self.game.to_act
             assert seat is not None
@@ -472,6 +475,7 @@ class Room:
             else:
                 await self._broadcast_state()
                 action = await player.act(view)
+                decisions.append(self._decision(seat, player, view, action))
             try:
                 self.game.act(seat, action)
             except IllegalAction as e:  # handle_action validates, so this is a bug
@@ -479,7 +483,9 @@ class Room:
                 self.game.act(seat, legalize(view, Action.fold()))
         result = self.game.last_result
         assert result is not None
+        await self._broadcast_state()  # the finished hand, including its last action
         await self._broadcast({"type": "hand_result", **result.to_dict()})
+        await self._broadcast(self._insights(result, decisions))
         if self.leaving:
             for seat in list(self.leaving):
                 self._remove_seat(seat)
@@ -509,6 +515,45 @@ class Room:
         finally:
             human.end_turn()
             self._turn = None
+
+    # ---- insights: released only after the hand is over ----
+
+    def _decision(self, seat: int, bot: Seat, view: SeatView, action: Action) -> dict[str, Any]:
+        assert isinstance(bot, BotSeat)
+        return {
+            "seat": seat,
+            "name": bot.name,
+            "street": view.street,
+            "action": {"kind": action.kind.value, "amount": action.amount},
+            "pot": view.pot,
+            **bot.last_trace,
+        }
+
+    def _insights(self, result: HandResult, decisions: list[dict[str, Any]]) -> dict[str, Any]:
+        public = self.game.view_for_seat(None)  # the finished hand, as anyone may see it
+        dealt = {p.seat: p.name for p in public.players if p.status != "out"}
+        self.stats.record(dealt, public.action_log_this_hand, result)
+        show = self.settings.show_bot_thinking
+        bots = {}
+        if show:
+            for s in self.seats.values():
+                if isinstance(s, BotSeat):
+                    p = s.personality
+                    bots[s.name] = {
+                        "style": p.name,
+                        "vpip_pct": round(p.vpip * 100, 1),
+                        "pfr_pct": round(p.pfr * 100, 1),
+                        "aggression": round(p.aggression, 2),
+                        "bluff_pct": round(p.bluff_rate * 100, 1),
+                        "cbet_pct": round(p.cbet * 100, 1),
+                    }
+        return {
+            "type": "insights",
+            "hand_id": result.hand_id,
+            "decisions": decisions if show else [],
+            "bots": bots,
+            "stats": self.stats.summary(),
+        }
 
     # ---- outbound ----
 

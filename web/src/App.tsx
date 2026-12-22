@@ -1,4 +1,4 @@
-import { Armchair, Link2, LogOut, Settings2 } from "lucide-react";
+import { Armchair, Brain, Link2, LogOut, Settings2 } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { ActionBar, MyHand } from "./ActionBar";
 import { AmountDialog, type AmountRequest } from "./AmountDialog";
 import { HostPanel } from "./HostPanel";
+import { InsightsPanel } from "./InsightsPanel";
 import { JoinScreen, Lobby } from "./Lobby";
 import { Table } from "./Table";
 import { buyInRange } from "./types";
@@ -54,6 +55,7 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
   const api = useRoom(roomId, name);
   const { view, room, result, connection } = api;
   const [hostOpen, setHostOpen] = useState(false);
+  const [insightsOpen, setInsightsOpen] = useState(false);
   const [amount, setAmount] = useState<AmountRequest | null>(null);
 
   if (api.ended) {
@@ -113,6 +115,14 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
           title={connection}
         />
         <div className="flex-1" />
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button size="sm" variant="secondary" onClick={() => setInsightsOpen(true)} aria-label="Behind the scenes">
+              <Brain /> <span className="hidden sm:inline">Behind the scenes</span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Bot reasoning, stats and the hand log</TooltipContent>
+        </Tooltip>
         <Tooltip>
           <TooltipTrigger asChild>
             <Button size="sm" variant="secondary" onClick={copyLink} aria-label="Invite">
@@ -210,6 +220,13 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
       </footer>
 
       <HostPanel api={api} open={hostOpen} onOpenChange={setHostOpen} />
+      <InsightsPanel
+        open={insightsOpen}
+        onOpenChange={setInsightsOpen}
+        insights={api.insights}
+        history={api.history}
+        thinkingOn={room?.settings.show_bot_thinking ?? false}
+      />
       <AmountDialog request={amount} onClose={() => setAmount(null)} />
     </main>
   );

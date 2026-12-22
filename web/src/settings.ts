@@ -15,6 +15,7 @@ export const DEFAULT_SETTINGS: RoomSettings = {
   rabbit_hunting: false,
   seat_approval: false,
   reveal_bots: false,
+  show_bot_thinking: true,
 };
 
 /** What is wrong with these settings, by field, mirroring the server's checks. */
