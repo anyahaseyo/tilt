@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { hostToken, reconnectToken, saveReconnectToken } from "@/lib/storage";
-import type { ActionKind, CoachNotes, HandRecord, HandResult, Insights, Ledger, RoomInfo, RoomSettings, SeatView, ServerMessage, Welcome } from "./types";
+import type { ActionKind, CoachNotes, HandRecord, HandResult, Hint, Insights, Ledger, RoomInfo, RoomSettings, SeatView, ServerMessage, Welcome } from "./types";
 
 export type Connection = "connecting" | "open" | "closed" | "ended";
 
@@ -32,6 +32,7 @@ export function useRoom(roomId: string, name: string, coach = false, runTwice = 
   const [history, setHistory] = useState<HandRecord[]>([]);
   const [coaching, setCoaching] = useState<CoachNotes[]>([]);
   const [ledger, setLedger] = useState<Ledger | null>(null);
+  const [hint, setHint] = useState<Hint | null>(null);
   // The server forgets coach mode with the connection's player only on restart, so say it on every join.
   const coachRef = useRef(coach);
   const runTwiceRef = useRef(runTwice);
@@ -69,6 +70,9 @@ export function useRoom(roomId: string, name: string, coach = false, runTwice = 
             break;
           case "ledger":
             setLedger(msg);
+            break;
+          case "hint":
+            setHint(msg);
             break;
           case "coach":
             setCoaching((list) => [msg, ...list.filter((c) => c.hand_id !== msg.hand_id)].slice(0, 30));
@@ -163,13 +167,14 @@ export function useRoom(roomId: string, name: string, coach = false, runTwice = 
     deny: (player_id: string) => send({ type: "deny", player_id }),
     show: (cards: string[]) => send({ type: "show", cards }),
     bombPot: () => send({ type: "bomb_pot" }),
+    requestHint: () => send({ type: "hint" }),
   };
 
   // Only show a result for the hand still on the table.
   const shownResult = result && view && result.hand_id === view.hand_id ? result : null;
   const isHost = me !== null && room !== null && room.host_id === me.player_id;
 
-  return { view, viewAt, room, result: shownResult, me, isHost, connection, ended, insights, history, coaching, ledger, ...commands };
+  return { view, viewAt, room, result: shownResult, me, isHost, connection, ended, insights, history, coaching, ledger, hint, ...commands };
 }
 
 export type RoomApi = ReturnType<typeof useRoom>;

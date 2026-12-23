@@ -663,3 +663,30 @@ def test_a_bot_shows_its_seven_deuce_to_collect():
         await manager.close_all()
 
     asyncio.run(scenario())
+
+
+def test_hints_for_practice_and_when_the_host_allows_them():
+    async def scenario():
+        manager, room, host, client = await host_room(bots=2)
+        await room.start()
+        await wait_for_turn(room, 0)
+        assert client.latest("state")["hints"] is True  # just me and bots: practice
+        await room.handle_hint(host)
+        hint = await client.next("hint")
+        assert hint["coach"]["top"] in ("fold", "check", "call", "bet/raise") and hint["coach"]["mix"]
+        assert hint["hand_id"] == room.game.view_for_seat(0).hand_id
+        await room.handle_action(host, ActionKind.FOLD if ActionKind.FOLD in room._turn.view.legal_actions else ActionKind.CHECK, 0)
+        with pytest.raises(RoomError, match="own turn"):
+            await room.handle_hint(host)
+        await room.pause()
+        ana, ana_client = await guest(room, "Ana", 3)  # another person sits: hints are off
+        assert room.hints_allowed(ana) is False and room.hints_allowed(host) is False
+        with pytest.raises(RoomError, match="hints are off"):
+            await room.handle_hint(ana)
+        room.settings.allow_hints = True
+        assert room.hints_allowed(ana) is True
+        spectator, _ = await guest(room, "Watcher")
+        assert room.hints_allowed(spectator) is False
+        await manager.close_all()
+
+    run(scenario())

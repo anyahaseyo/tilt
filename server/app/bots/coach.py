@@ -13,6 +13,7 @@ from typing import Any
 from app.engine.types import Action, ActionKind, SeatView
 
 from .decide import decide
+from .equity import equity_vs_hands
 from .personality import ARCHETYPES
 
 COACH = ARCHETYPES["tag"]
@@ -31,6 +32,25 @@ _FACTS = ("spot", "hand_top_pct", "equity_pct", "pot_odds_pct")
 
 def coach_decision(view: SeatView, taken: Action, rng: random.Random, sims: int) -> dict[str, Any]:
     """The coach's read of one decision: its move mix, its reasoning, and a verdict."""
+    advice, picks = _advise(view, rng, sims)
+    mine = _GROUP[taken.kind]
+    return {
+        "street": view.street,
+        "board": list(view.board),
+        "pot": view.pot,
+        "to_call": view.to_call,
+        "you": {"kind": taken.kind.value, "amount": taken.amount},
+        "coach": advice,
+        "agrees": picks[mine] / TRIES >= AGREE_SHARE,
+    }
+
+
+def coach_advice(view: SeatView, rng: random.Random, sims: int) -> dict[str, Any]:
+    """What the coach would do now (a live hint), from the player's own view."""
+    return _advise(view, rng, sims)[0]
+
+
+def _advise(view: SeatView, rng: random.Random, sims: int) -> tuple[dict[str, Any], Counter[str]]:
     picks: Counter[str] = Counter()
     sizes: dict[str, list[int]] = {}
     reasons: dict[str, dict] = {}
@@ -44,23 +64,26 @@ def coach_decision(view: SeatView, taken: Action, rng: random.Random, sims: int)
         reasons.setdefault(group, trace)
     top = picks.most_common(1)[0][0]
     trace = reasons[top]
-    mine = _GROUP[taken.kind]
-    return {
-        "street": view.street,
-        "board": list(view.board),
-        "pot": view.pot,
-        "to_call": view.to_call,
-        "you": {"kind": taken.kind.value, "amount": taken.amount},
-        "coach": {
-            "top": top,
-            "mix": {g: round(n / TRIES, 2) for g, n in picks.most_common()},
-            "size": round(sum(sizes[top]) / len(sizes[top])) if top in sizes else None,
-            "reason": trace.get("reason"),
-            **{k: trace[k] for k in _FACTS if k in trace},
-        },
-        "agrees": picks[mine] / TRIES >= AGREE_SHARE,
+    advice = {
+        "top": top,
+        "mix": {g: round(n / TRIES, 2) for g, n in picks.most_common()},
+        "size": round(sum(sizes[top]) / len(sizes[top])) if top in sizes else None,
+        "reason": trace.get("reason"),
+        **{k: trace[k] for k in _FACTS if k in trace},
     }
+    return advice, picks
 
 
-def coach_hand(decisions: list[tuple[SeatView, Action]], rng: random.Random, sims: int) -> list[dict[str, Any]]:
-    return [coach_decision(view, action, rng, sims) for view, action in decisions]
+def coach_hand(
+    decisions: list[tuple[SeatView, Action]],
+    rng: random.Random,
+    sims: int,
+    shown: list[tuple[str, ...]] | None = None,
+) -> list[dict[str, Any]]:
+    """Notes on every decision. With `shown` (the hands opponents showed down, which the
+    whole table saw), each note also gets hindsight: how my hand did against those cards."""
+    notes = [coach_decision(view, action, rng, sims) for view, action in decisions]
+    if shown:
+        for note, (view, _) in zip(notes, decisions):
+            note["hindsight_pct"] = round(100 * equity_vs_hands(view.my_hole_cards, view.board, shown, rng))
+    return notes

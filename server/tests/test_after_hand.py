@@ -4,7 +4,8 @@ import random
 
 import pytest
 
-from app.bots.coach import coach_decision
+from app.bots.coach import coach_advice, coach_decision, coach_hand
+from app.bots.equity import equity_vs_hands
 from app.engine.cards import RiggedDeck
 from app.engine.types import Action, ActionKind, IllegalAction
 from helpers import make_game, play_to_end
@@ -100,3 +101,31 @@ def test_coach_folds_trash_and_plays_aces():
     note = coach_decision(aces, Action.raise_to(60), random.Random(1), sims=40)
     assert note["coach"]["top"] == "bet/raise" and note["agrees"] and note["coach"]["size"] >= 40
     assert sum(note["coach"]["mix"].values()) == pytest.approx(1)
+
+
+def test_equity_against_shown_hands():
+    rng = random.Random(3)
+    assert equity_vs_hands(("As", "Ah"), ("2c", "7d", "9h", "Jc", "3s"), [("Kd", "Kh")], rng) == 1.0
+    assert equity_vs_hands(("Kd", "Kh"), ("2c", "7d", "9h", "Jc", "3s"), [("As", "Ah")], rng) == 0.0
+    assert equity_vs_hands(("As", "Kd"), ("2c", "7d", "9h", "Jc", "3s"), [("Ac", "Kh")], rng) == 0.5
+    pre = equity_vs_hands(("As", "Ah"), (), [("Kd", "Kh")], rng, sims=600)
+    assert 0.75 < pre < 0.90  # aces over kings: about 82%
+    omaha = equity_vs_hands(("As", "Ah", "Kd", "Kh"), ("Ac", "Kc", "2d"), [("7s", "8s", "9h", "Th")], rng)
+    assert omaha > 0.8
+
+
+def test_coach_hand_adds_hindsight_against_shown_cards():
+    game = make_game({0: 1000, 1: 1000, 2: 1000})
+    game.start_hand(RiggedDeck({0: "7d2c", 1: "AsAh", 2: "8h3c"}))
+    view = game.view_for_seat(0)
+    plain = coach_hand([(view, Action.call())], random.Random(1), sims=40)
+    assert "hindsight_pct" not in plain[0]
+    (note,) = coach_hand([(view, Action.call())], random.Random(1), sims=40, shown=[("As", "Ah")])
+    assert 5 <= note["hindsight_pct"] <= 20  # 7-2 off against aces
+
+
+def test_live_hint_is_the_coaches_pick_for_my_view():
+    game = make_game({0: 1000, 1: 1000, 2: 1000})
+    game.start_hand(RiggedDeck({0: "AsAh", 1: "7d2c", 2: "8h3c"}))
+    advice = coach_advice(game.view_for_seat(0), random.Random(1), sims=40)
+    assert advice["top"] == "bet/raise" and advice["size"] and advice["reason"]

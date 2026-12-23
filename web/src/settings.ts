@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS: RoomSettings = {
   seat_approval: false,
   reveal_bots: false,
   show_bot_thinking: true,
+  allow_hints: false,
   straddle: false,
   run_it_twice: false,
   bomb_pot_every_n: 0,

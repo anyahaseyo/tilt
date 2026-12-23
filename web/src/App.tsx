@@ -281,6 +281,8 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
                   view={view}
                   viewAt={api.viewAt}
                   onAct={api.act}
+                  hint={api.hint}
+                  onHint={view.hints ? api.requestHint : undefined}
                 />
               )}
             </AnimatePresence>

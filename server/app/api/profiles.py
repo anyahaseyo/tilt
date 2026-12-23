@@ -5,6 +5,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.data import pokernow
 from app.data.profiles import build_personality
 from app.data.stats import PlayerStats, add_hand
 from app.data.store import Store
@@ -36,6 +37,35 @@ def _public(profile: dict) -> dict[str, Any]:
             "closest_archetype": profile["stats"].get("closest_archetype"),
             "trust": profile["stats"].get("trust"),
         },
+    }
+
+
+class PokerNowImport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    csv: Annotated[str, Field(min_length=1, max_length=50_000_000)]
+    # Renames, old -> new, e.g. to merge "ranen" and "Ranen 2" into "Ranen".
+    names: dict[Annotated[str, Field(max_length=80)], Annotated[str, Field(min_length=1, max_length=40)]] = {}
+    dry_run: bool = False  # preview: what would be imported, saving nothing
+
+
+@router.post("/imports/pokernow")
+def import_pokernow(body: PokerNowImport, request: Request) -> dict[str, Any]:
+    """Hands from a PokerNow log export, for stats and for bots that play like those players."""
+    parsed = pokernow.parse(body.csv)
+    hands = pokernow.rename(parsed.hands, body.names)
+    saved = 0 if body.dry_run else sum(get_store(request).add_hand(h) for h in hands)
+    counts: dict[str, int] = {}
+    for h in hands:
+        for p in h.players:
+            counts[p] = counts.get(p, 0) + 1
+    return {
+        "hands": len(hands),
+        "saved": saved,
+        "already_had": 0 if body.dry_run else len(hands) - saved,
+        "players": [{"name": n, "hands": c} for n, c in sorted(counts.items(), key=lambda kv: -kv[1])],
+        "skipped_hands": parsed.skipped_hands + len(parsed.hands) - len(hands),
+        "unknown_lines": parsed.unknown_lines,
+        "problems": parsed.problems,
     }
 
 

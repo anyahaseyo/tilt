@@ -17,6 +17,17 @@ export interface SavedProfile {
   style: { vpip_pct: number; pfr_pct: number; aggression: number; closest_archetype?: string; trust?: number };
 }
 
+/** What a PokerNow log holds (a preview), or what an import saved. */
+export interface ImportSummary {
+  hands: number;
+  saved: number;
+  already_had: number;
+  players: { name: string; hands: number }[];
+  skipped_hands: number;
+  unknown_lines: number;
+  problems: string[];
+}
+
 /** A player needs this many stored hands before a bot can be built from them (server: MIN_HANDS). */
 export const MIN_HANDS = 20;
 
@@ -61,6 +72,14 @@ export function useProfiles() {
       const made = await call<SavedProfile>("/profiles", { method: "POST", body: JSON.stringify({ player }) });
       await refresh();
       return made;
+    },
+    importPokerNow: async (csv: string, names: Record<string, string>, dryRun: boolean) => {
+      const summary = await call<ImportSummary>("/imports/pokernow", {
+        method: "POST",
+        body: JSON.stringify({ csv, names, dry_run: dryRun }),
+      });
+      if (!dryRun) await refresh();
+      return summary;
     },
     remove: async (id: number) => {
       await call(`/profiles/${id}`, { method: "DELETE" });

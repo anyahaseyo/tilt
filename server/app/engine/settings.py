@@ -47,6 +47,7 @@ class RoomSettings:
     min_buy_in: int = 0  # 0 means the starting stack
     max_buy_in: int = 0  # 0 means the starting stack; rebuys can top up to this
     show_bot_thinking: bool = False  # after each hand, show why bots acted (reveals the bots)
+    allow_hints: bool = False  # live coach hints for everyone (always on when you're the only person seated)
 
     def buy_in_range(self) -> tuple[int, int]:
         return (self.min_buy_in or self.starting_stack, self.max_buy_in or self.starting_stack)

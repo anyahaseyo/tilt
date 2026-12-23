@@ -124,6 +124,8 @@ async def dispatch(room: Room, player: Player, msg: Any) -> None:
             await room.handle_show(player, tuple(cards))
         case m.Coach(on=on):
             room.set_coach(player, on)
+        case m.Hint():
+            await room.handle_hint(player)
         case m.RunTwice(on=on):
             room.set_run_twice(player, on)
         case m.BombPot():

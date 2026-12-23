@@ -73,6 +73,8 @@ export interface SeatView {
   side_payments: SidePayment[];
   /** Nit game: seats that haven't won a pot this round. */
   nit_holders: number[];
+  /** Live coach hints are available to me (practice, or the host allows them). */
+  hints?: boolean;
   /** Firetruck: pots won in a row, by seat. */
   win_streaks: Record<string, number>;
   clock: Clock | null;
@@ -123,6 +125,7 @@ export interface RoomSettings {
   seat_approval: boolean;
   reveal_bots: boolean;
   show_bot_thinking: boolean;
+  allow_hints: boolean;
   straddle: boolean;
   run_it_twice: boolean;
   bomb_pot_every_n: number;
@@ -253,6 +256,7 @@ export type ServerMessage =
   | ({ type: "insights" } & Insights)
   | ({ type: "coach" } & CoachNotes)
   | ({ type: "ledger" } & Ledger)
+  | ({ type: "hint" } & Hint)
   | { type: "error"; code: string; message: string };
 
 export type MoveGroup = "fold" | "check" | "call" | "bet/raise";
@@ -275,6 +279,18 @@ export interface CoachNote {
     pot_odds_pct?: number;
   };
   agrees: boolean;
+  /** My share of the pot against the hands opponents showed down, from this point on. */
+  hindsight_pct?: number;
+}
+
+/** A live hint: what the coach would do at the decision I'm facing now. */
+export interface Hint {
+  hand_id: number;
+  /** Actions in the hand when it was asked: the hint is for this decision only. */
+  actions: number;
+  street: Street;
+  to_call: number;
+  coach: CoachNote["coach"];
 }
 
 export interface CoachNotes {

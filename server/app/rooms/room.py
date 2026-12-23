@@ -16,7 +16,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from app.bots.coach import coach_hand
+from app.bots.coach import coach_advice, coach_hand
 from app.bots.decide import legalize
 from app.bots.equity import DEFAULT_SIMS
 from app.bots.personality import ARCHETYPES, random_personality
@@ -168,6 +168,7 @@ class Room:
         self.pending: dict[str, tuple[int, int]] = {}  # player id -> (seat, buy-in) awaiting approval
         self.leaving: set[int] = set()  # seats to free once the hand ends
         self.bomb_next = False  # the host called a bomb pot for the next hand
+        self._hint_cache: dict[int, tuple[tuple[int, int], dict[str, Any]]] = {}  # seat -> (decision, advice)
         self.history: list[HandRecord] = []  # this room's hands, for export (public info only)
         self._sent_ledger: dict[str, Any] | None = None
         self.stats = SessionStats()  # measured from every hand this room plays
@@ -324,6 +325,30 @@ class Room:
             if chips > 0 and isinstance(self.seats.get(seat), BotSeat) and is_seven_deuce(mine) \
                     and seat not in result.shown_cards:
                 self.game.show_cards(seat, mine)
+
+    def hints_allowed(self, player: Player) -> bool:
+        """Live hints: when the host allows them, or for practice with nobody else seated but bots."""
+        if player.seat is None:
+            return False
+        others = any(isinstance(s, HumanSeat) and s.player is not player for s in self.seats.values())
+        return self.settings.allow_hints or not others
+
+    async def handle_hint(self, player: Player) -> None:
+        if not self.hints_allowed(player):
+            raise RoomError("no_hints", "hints are off at this table")
+        seat, turn = player.seat, self._turn
+        human = self.seats.get(seat) if seat is not None else None
+        if not isinstance(human, HumanSeat) or not human.waiting or turn is None or turn.seat != seat:
+            raise RoomError("not_your_turn", "hints are for your own turn")
+        view = turn.view  # exactly what the player can see
+        key = (view.hand_id, len(view.action_log_this_hand))
+        if self._hint_cache.get(seat, (None,))[0] != key:
+            rng = random.Random(self.rng.random())
+            advice = await asyncio.to_thread(coach_advice, view, rng, min(self.bot_sims, COACH_SIMS))
+            self._hint_cache[seat] = (key, advice)
+        advice = self._hint_cache[seat][1]
+        await self._send(player, {"type": "hint", "hand_id": key[0], "actions": key[1],
+                                  "street": view.street, "to_call": view.to_call, "coach": advice})
 
     def set_run_twice(self, player: Player, on: bool) -> None:
         player.run_twice = on
@@ -548,7 +573,7 @@ class Room:
         await self._broadcast_state()  # the finished hand, including its last action
         await self._broadcast({"type": "hand_result", **result.to_dict()})
         await self._broadcast(self._insights(result, decisions))
-        await self._send_coaching(result.hand_id, human_moves)
+        await self._send_coaching(result, human_moves)
         if self.leaving:
             for seat in list(self.leaving):
                 self._remove_seat(seat)
@@ -579,8 +604,9 @@ class Room:
             human.end_turn()
             self._turn = None
 
-    async def _send_coaching(self, hand_id: int, moves: dict[int, list[tuple[SeatView, Action]]]) -> None:
+    async def _send_coaching(self, result: HandResult, moves: dict[int, list[tuple[SeatView, Action]]]) -> None:
         """Coach notes go privately to each player who asked, on their own decisions."""
+        hand_id = result.hand_id
         for seat, decisions in moves.items():
             human = self.seats.get(seat)
             if not isinstance(human, HumanSeat) or not human.player.coach:
@@ -588,7 +614,9 @@ class Room:
             rng = random.Random(self.rng.random())
             sims = min(self.bot_sims, COACH_SIMS)
             # A few dozen bot decisions: off the event loop so the table stays responsive.
-            notes = await asyncio.to_thread(coach_hand, decisions, rng, sims)
+            # Hindsight only on one board, against cards opponents showed down (public).
+            shown = [c for s, c in result.shown_cards.items() if s != seat] if len(result.boards) <= 1 else []
+            notes = await asyncio.to_thread(coach_hand, decisions, rng, sims, shown)
             await self._send(human.player, {"type": "coach", "hand_id": hand_id, "decisions": notes})
 
     # ---- insights: released only after the hand is over ----
@@ -694,7 +722,8 @@ class Room:
 
     async def _send_state(self, player: Player) -> None:
         view = self.game.view_for_seat(player.seat)
-        await self._send(player, {"type": "state", **view.to_dict(), "clock": self.clock()})
+        await self._send(player, {"type": "state", **view.to_dict(), "clock": self.clock(),
+                                  "hints": self.hints_allowed(player)})
 
     async def _broadcast_state(self) -> None:
         for player in list(self.players.values()):

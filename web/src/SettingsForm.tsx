@@ -273,6 +273,12 @@ export function SettingsForm({ value: s, onChange, minSeats = 2 }: Props) {
           onChange={(v) => set("show_bot_thinking", v)}
         />
         <Toggle
+          label="Coach hints for everyone"
+          hint="Anyone can ask the coach what to do on their turn. Off: hints only work when you're the only person seated."
+          checked={s.allow_hints}
+          onChange={(v) => set("allow_hints", v)}
+        />
+        <Toggle
           label="Reveal bots"
           hint="Mark which seats are bots. Off: spot them yourself."
           checked={s.reveal_bots}
