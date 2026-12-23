@@ -35,6 +35,7 @@ class RoomSettings:
     street_pause_s: float = 1.0
     allow_rebuy: bool = True
     run_it_twice: bool = False
+    run_twice_vote_s: int = 10  # how long players get to say yes to running it twice
     bomb_pot_every_n: int = 0  # every nth hand is a bomb pot (0: only when the host calls one)
     bomb_pot_bb: int = 2  # what everyone posts, in big blinds (1..5)
     bomb_pot_double_board: bool = False  # two boards, each pot split between them
@@ -84,6 +85,8 @@ class RoomSettings:
             raise ValueError("action_time_s must be positive and time_bank_s non-negative")
         if not (0 <= self.showdown_pause_s <= 30 and 0 <= self.hand_pause_s <= 30 and 0 <= self.street_pause_s <= 10):
             raise ValueError("pauses must be 0-30 seconds (0-10 between streets)")
+        if not 3 <= self.run_twice_vote_s <= 60:
+            raise ValueError("run_twice_vote_s must be 3-60 seconds")
         if self.bomb_pot_every_n < 0:
             raise ValueError("bomb_pot_every_n cannot be negative")
         if not 1 <= self.bomb_pot_bb <= MAX_BOMB_POT_BB:

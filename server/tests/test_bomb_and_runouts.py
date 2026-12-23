@@ -1,7 +1,9 @@
 """Bomb pots, double boards and run it twice."""
 
+import pytest
+
 from app.engine.cards import RiggedDeck
-from app.engine.types import Action, ActionKind
+from app.engine.types import Action, ActionKind, IllegalAction
 
 from helpers import make_game, play_to_end
 
@@ -132,3 +134,40 @@ def test_run_twice_from_the_flop_shares_the_flop():
     first, second = game.last_result.boards
     assert first == ("2c", "3d", "7h", "8s", "Jc") and second == ("2c", "3d", "7h", "Kd", "4c")
     assert game.last_result.net == {0: 0, 1: 0}
+
+
+def _all_in_preflop(game):
+    game.start_hand()
+    game.act(game.to_act, Action.all_in())
+    while game.hand_in_progress and game.to_act is not None:
+        game.act(game.to_act, Action.call())
+
+
+def test_run_it_twice_waits_for_every_player_to_vote():
+    game = make_game({0: 1000, 1: 1000, 2: 1000}, run_it_twice=True)
+    game.ask_runouts = True
+    _all_in_preflop(game)
+    assert game.hand_in_progress and game.to_act is None
+    assert sorted(game.runout_voters) == [0, 1, 2]
+    assert game.decide_runouts({0: True, 1: True, 2: True}) is True
+    assert not game.runout_voters and not game.hand_in_progress
+    assert len(game.last_result.boards) == 2
+    with pytest.raises(IllegalAction, match="no run it twice"):
+        game.decide_runouts({})
+
+
+def test_one_no_or_a_missing_vote_runs_it_once():
+    for votes in ({0: True, 1: False}, {0: True}):
+        game = make_game({0: 1000, 1: 1000}, run_it_twice=True)
+        game.ask_runouts = True
+        _all_in_preflop(game)
+        assert game.decide_runouts(votes) is False
+        assert len(game.last_result.boards) == 1
+
+
+def test_without_asking_standing_choices_decide():
+    game = make_game({0: 1000, 1: 1000}, run_it_twice=True)
+    game.set_run_twice(0, True)
+    game.set_run_twice(1, False)
+    _all_in_preflop(game)
+    assert len(game.last_result.boards) == 1 and not game.runout_voters

@@ -12,12 +12,10 @@ export interface DisplayPrefs {
   sounds: boolean;
   /** After each hand, what a solid player would have done at my decisions. */
   coach: boolean;
-  /** Agree to run it twice when all in (if the room allows it). */
-  runTwice: boolean;
 }
 
 const KEY = "tilt.display";
-export const DEFAULT_PREFS: DisplayPrefs = { fourColor: false, bigBlinds: false, hud: false, sounds: true, coach: false, runTwice: true };
+export const DEFAULT_PREFS: DisplayPrefs = { fourColor: false, bigBlinds: false, hud: false, sounds: true, coach: false };
 
 export function loadPrefs(): DisplayPrefs {
   try {

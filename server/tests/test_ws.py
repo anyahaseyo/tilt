@@ -105,7 +105,8 @@ def test_host_controls_over_the_socket():
             receive_until(ws, "room", lambda m: m["settings"]["bomb_pot_variant"] == "PLO5" and m["settings"]["nit_game"])
             ws.send_json({"type": "bomb_pot"})
             receive_until(ws, "room", lambda m: m["bomb_next"])
-            ws.send_json({"type": "run_twice", "on": False})
+            ws.send_json({"type": "run_twice_vote", "yes": True})  # nobody asked
+            assert receive_until(ws, "error")["code"] == "no_vote"
             ws.send_json({"type": "update_settings", "settings": {"bomb_pot_bb": 6}})  # over 5 BB
             assert receive_until(ws, "error")["code"] == "bad_message"
             ws.send_json({"type": "update_settings", "settings": {"big_blind": 5}})

@@ -93,10 +93,18 @@ export function SettingsForm({ value: s, onChange, minSeats = 2 }: Props) {
         />
         <Toggle
           label="Run it twice"
-          hint="When players are all in before the river, deal the rest twice and split the pot, if everyone all in agrees."
+          hint="When players are all in before the river, everyone left is asked. If all say yes (no answer counts as no), the rest is dealt twice and each run wins half the pot."
           checked={s.run_it_twice}
           onChange={(v) => set("run_it_twice", v)}
         />
+        {s.run_it_twice && (
+          <NumberField
+            label="Time to answer run it twice (s)"
+            value={s.run_twice_vote_s}
+            error={errors.run_twice_vote_s}
+            onChange={(v) => set("run_twice_vote_s", v)}
+          />
+        )}
         <Toggle
           label="Straddle"
           hint={`The player after the big blind posts ${2 * bb} and acts last before the flop. Needs 3 or more players.`}

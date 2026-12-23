@@ -67,11 +67,21 @@ class Player:
     seat: int | None = None
     time_bank_s: float = 0.0
     coach: bool = False  # wants coach notes on their own decisions after each hand
-    run_twice: bool = True  # agrees to run it twice when all in
+    left_with: int | None = None  # chips they stood up with: they may sit back down with them
 
     @property
     def connected(self) -> bool:
         return self.send is not None
+
+
+@dataclass
+class RunoutVote:
+    """The table is asking the people in an all-in hand whether to run it twice."""
+
+    asked: set[int]  # seats of the people asked
+    deadline: float
+    votes: dict[int, bool] = field(default_factory=dict)
+    done: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 class HumanSeat:
@@ -151,6 +161,8 @@ class Room:
         self.rng = rng
         self.game = Game(settings, random.Random(rng.random()))
         self.game.step_streets = True  # a beat before each street (settings.street_pause_s)
+        self.game.ask_runouts = True  # the people in the hand vote on running it twice
+        self._vote: RunoutVote | None = None
         self.host_token = host_token or new_token()
         self.new_token = new_token
         self.new_player_id = new_player_id
@@ -229,7 +241,8 @@ class Room:
         self._check_free(seat)
         lo, hi = self.settings.buy_in_range()
         buy_in = self.settings.starting_stack if buy_in is None else buy_in
-        if not lo <= buy_in <= hi:
+        # Sitting back down with the chips you stood up with is always allowed.
+        if not lo <= buy_in <= hi and buy_in != player.left_with:
             raise RoomError("bad_amount", f"buy in for {lo}..{hi}")
         if self.settings.seat_approval and not player.is_host:
             self.pending[player.id] = (seat, buy_in)
@@ -256,8 +269,8 @@ class Room:
         self.pending.pop(player.id, None)
         self.seats[seat] = HumanSeat(player)
         self.game.sit(seat, player.name, buy_in)
-        self.game.set_run_twice(seat, player.run_twice)
         player.seat = seat
+        player.left_with = None
         player.time_bank_s = float(self.settings.time_bank_s)
         await self._broadcast_room()
         await self._broadcast_state()
@@ -275,9 +288,10 @@ class Room:
 
     def _remove_seat(self, seat: int) -> None:
         s = self.seats.pop(seat)
-        self.game.stand(seat)
         if isinstance(s, HumanSeat):
             s.player.seat = None
+            s.player.left_with = self.game.seats[seat].stack or None
+        self.game.stand(seat)
         self.leaving.discard(seat)
         self._queued.rebuys.pop(seat, None)
         self._queued.stacks.pop(seat, None)
@@ -350,10 +364,50 @@ class Room:
         await self._send(player, {"type": "hint", "hand_id": key[0], "actions": key[1],
                                   "street": view.street, "to_call": view.to_call, "coach": advice})
 
-    def set_run_twice(self, player: Player, on: bool) -> None:
-        player.run_twice = on
-        if player.seat is not None:
-            self.game.set_run_twice(player.seat, on)
+    async def _run_twice_vote(self) -> None:
+        """Everyone left in an all-in hand says whether to run it twice; one no runs it once.
+        Bots answer at once; people get settings.run_twice_vote_s, and no answer is a no."""
+        votes: dict[int, bool] = {}
+        asked: set[int] = set()
+        for seat in self.game.runout_voters:
+            s = self.seats.get(seat)
+            if isinstance(s, HumanSeat):
+                if s.player.connected and seat not in self.leaving:
+                    asked.add(seat)
+                else:
+                    votes[seat] = False
+            else:
+                votes[seat] = self.game.seats[seat].run_twice  # the bot's own leaning
+        if asked and all(votes.values()):  # no point asking once someone has said no
+            scale = self.clock_scale
+            self._vote = vote = RunoutVote(asked, self.now() + self.settings.run_twice_vote_s * scale)
+            await self._broadcast_state()
+            try:
+                await asyncio.wait_for(vote.done.wait(), self.settings.run_twice_vote_s * scale)
+            except TimeoutError:
+                pass
+            self._vote = None
+            votes |= {seat: vote.votes.get(seat, False) for seat in asked}
+        twice = self.game.decide_runouts(votes)
+        no = [self.game.seats[s].name for s, yes in sorted(votes.items()) if not yes]
+        await self._broadcast({"type": "runouts", "twice": twice, "declined": no})
+
+    async def handle_run_twice_vote(self, player: Player, yes: bool) -> None:
+        vote = self._vote
+        if vote is None or player.seat not in vote.asked:
+            raise RoomError("no_vote", "nobody is asking you about running it twice")
+        vote.votes[player.seat] = yes
+        if not yes or vote.asked <= vote.votes.keys():
+            vote.done.set()
+        else:
+            await self._broadcast_state()
+
+    def vote_message(self) -> dict[str, Any] | None:
+        vote = self._vote
+        if vote is None:
+            return None
+        left = max(0.0, vote.deadline - self.now()) / self.clock_scale
+        return {"asked": sorted(vote.asked), "answered": sorted(vote.votes), "left_s": round(left, 1)}
 
     async def call_bomb_pot(self) -> None:
         """Host: the next hand is a bomb pot."""
@@ -549,6 +603,9 @@ class Room:
         decisions: list[dict[str, Any]] = []
         human_moves: dict[int, list[tuple[SeatView, Action]]] = {}  # for coach notes
         while self.game.hand_in_progress:
+            if self.game.runout_voters:
+                await self._run_twice_vote()
+                continue
             if self.game.street_pending:  # betting's done: show it, then the next cards
                 await self._broadcast_state()
                 await asyncio.sleep(self.settings.street_pause_s * self.pause_scale)
@@ -731,7 +788,8 @@ class Room:
     async def _send_state(self, player: Player) -> None:
         view = self.game.view_for_seat(player.seat)
         await self._send(player, {"type": "state", **view.to_dict(), "clock": self.clock(),
-                                  "hints": self.hints_allowed(player)})
+                                  "hints": self.hints_allowed(player), "run_twice_vote": self.vote_message(),
+                                  "left_with": player.left_with})
 
     async def _broadcast_state(self) -> None:
         for player in list(self.players.values()):

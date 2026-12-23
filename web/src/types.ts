@@ -75,6 +75,10 @@ export interface SeatView {
   nit_holders: number[];
   /** Live coach hints are available to me (practice, or the host allows them). */
   hints?: boolean;
+  /** The table is asking the players in an all-in hand whether to run it twice. */
+  run_twice_vote?: { asked: number[]; answered: number[]; left_s: number } | null;
+  /** Chips I stood up with: I may sit back down with them instead of a fresh buy-in. */
+  left_with?: number | null;
   /** Firetruck: pots won in a row, by seat. */
   win_streaks: Record<string, number>;
   clock: Clock | null;
@@ -131,6 +135,7 @@ export interface RoomSettings {
   allow_hints: boolean;
   straddle: boolean;
   run_it_twice: boolean;
+  run_twice_vote_s: number;
   bomb_pot_every_n: number;
   bomb_pot_bb: number;
   bomb_pot_double_board: boolean;
@@ -260,6 +265,7 @@ export type ServerMessage =
   | ({ type: "coach" } & CoachNotes)
   | ({ type: "ledger" } & Ledger)
   | ({ type: "hint" } & Hint)
+  | { type: "runouts"; twice: boolean; declined: string[] }
   | { type: "error"; code: string; message: string };
 
 export type MoveGroup = "fold" | "check" | "call" | "bet/raise";

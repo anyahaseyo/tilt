@@ -45,7 +45,7 @@ After a hand you folded, you see what your cards would have made with the rest o
 The host sets these when creating the table or later in the **Host** panel (they apply from the next hand):
 
 - **Straddle** (Game tab): the player after the big blind posts two big blinds and acts last before the flop. Raises over it must be at least another straddle. Needs three or more players.
-- **Run it twice** (Game tab): when players are all in before the river, the rest of the board is dealt twice and each run wins half the pot, if every all-in player agrees. Each player chooses in their **Display** menu ("Run it twice when I'm all in", on by default); most bots agree.
+- **Run it twice** (Game tab): when players are all in before the river, the rest of the board is dealt twice and each run wins half the pot, if everyone left in the hand agrees. Each person is asked (**Yes, twice** / **No, once**) with a short timer (10 s by default; no answer counts as no). Most bots agree.
 - **Bomb pots** (Extras tab): everyone posts 1–5 big blinds and play starts on the flop. Set one every *n* hands, or press **Bomb pot next hand** in the Host panel. Bomb pots can be played as another game (e.g. PLO at a Hold'em table) and on **two boards**, where each pot is split between the best hand on each board. A 5- or 6-card PLO double board drops to fewer cards when the table is too big for one deck (5-card fits 7 players, 4-card fits 9). Bomb pots count in everyone's chips but not in the style stats bots are built from.
 - **7-2 game**: win a pot with 7-2 and show it, and everyone else dealt in pays you a bounty (2 BB by default). Win at showdown and it's automatic; win without one and you get a **Show your 7-2 to collect** button. Bots claim theirs.
 - **Nit game**: everyone holds a nit (the badge under their seat) until they win a pot. When only one player still holds one, they pay each player who won a pot that round (10 BB by default), and a new round starts.
@@ -66,6 +66,8 @@ Bots tilt after a bad beat, a big lost pot or being bluffed off the best hand, a
 ```bash
 cd server && uv run python -m app.bots.calibrate --hands 2000
 ```
+
+Standing up remembers your chips: when you sit back down you can **Sit back with** what you had, or bring a fresh buy-in.
 
 Refreshing the page, or losing the connection, puts you back in the same seat. While you're away you aren't dealt in, and on your turn you get the action clock only (not your time bank).
 
