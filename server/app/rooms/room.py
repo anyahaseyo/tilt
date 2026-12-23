@@ -36,7 +36,6 @@ log = logging.getLogger(__name__)
 Send = Callable[[dict[str, Any]], Awaitable[None]]
 
 BOT_NAMES = ["Ava", "Ben", "Cleo", "Dev", "Eli", "Fay", "Gus", "Hana", "Ivo", "Jun"]
-PAUSE_BETWEEN_HANDS_S = 3.0
 
 
 def _token() -> str:
@@ -141,7 +140,7 @@ class Room:
         new_token: Callable[[], str] = _token,
         new_player_id: Callable[[], str] = _short_id,
         bot_think_range: tuple[float, float] = THINK_RANGE_S,
-        pause_between_hands_s: float = PAUSE_BETWEEN_HANDS_S,
+        pause_scale: float | None = None,  # real seconds per pause second (default: clock_scale)
         bot_sims: int = DEFAULT_SIMS,
         clock_scale: float = 1.0,  # real seconds per settings second (tests shrink it)
         now: Callable[[], float] = time.monotonic,
@@ -151,11 +150,12 @@ class Room:
         self.settings = settings
         self.rng = rng
         self.game = Game(settings, random.Random(rng.random()))
+        self.game.step_streets = True  # a beat before each street (settings.street_pause_s)
         self.host_token = host_token or new_token()
         self.new_token = new_token
         self.new_player_id = new_player_id
         self.bot_think_range = bot_think_range
-        self.pause_between_hands_s = pause_between_hands_s
+        self.pause_scale = clock_scale if pause_scale is None else pause_scale
         self.bot_sims = bot_sims
         self.clock_scale = clock_scale
         self.store = store
@@ -509,8 +509,10 @@ class Room:
             while not self._prepare_hand():
                 self._wake.clear()
                 await self._wake.wait()
-            await self.play_hand()
-            await asyncio.sleep(self.pause_between_hands_s)
+            result = await self.play_hand()
+            # Longer after a showdown, so everyone can see who had what.
+            pause = self.settings.showdown_pause_s if result and result.shown_cards else self.settings.hand_pause_s
+            await asyncio.sleep(pause * self.pause_scale)
 
     def _prepare_hand(self) -> bool:
         """Apply between-hand changes. True if a hand can be dealt now."""
@@ -539,7 +541,7 @@ class Room:
         dealable = sum(1 for ts in self.game.seats.values() if ts.stack > 0 and not ts.sitting_out)
         return human_playing and dealable >= 2
 
-    async def play_hand(self) -> None:
+    async def play_hand(self) -> HandResult:
         self.game.start_hand(bomb_pot=self.bomb_next)
         if self.bomb_next:
             self.bomb_next = False
@@ -547,6 +549,11 @@ class Room:
         decisions: list[dict[str, Any]] = []
         human_moves: dict[int, list[tuple[SeatView, Action]]] = {}  # for coach notes
         while self.game.hand_in_progress:
+            if self.game.street_pending:  # betting's done: show it, then the next cards
+                await self._broadcast_state()
+                await asyncio.sleep(self.settings.street_pause_s * self.pause_scale)
+                self.game.deal_next_street()
+                continue
             seat = self.game.to_act
             assert seat is not None
             player = self.seats[seat]
@@ -579,6 +586,7 @@ class Room:
                 self._remove_seat(seat)
             await self._broadcast_room()
         await self._broadcast_state()
+        return result
 
     async def _human_turn(self, seat: int, human: HumanSeat, view: SeatView) -> Action:
         """Wait for the player, using the action clock and then their time bank."""

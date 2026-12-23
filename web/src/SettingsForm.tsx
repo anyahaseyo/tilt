@@ -299,8 +299,43 @@ export function SettingsForm({ value: s, onChange, minSeats = 2 }: Props) {
         <p className="text-sm text-muted-foreground">
           The time bank is used once the action clock runs out, and lasts the whole session.
         </p>
+        <Section title="Pace" hint="Breathing room so everyone can follow the action.">
+          <PaceSlider
+            label="After a showdown"
+            hint="Time to see who had what before the next hand."
+            value={s.showdown_pause_s}
+            max={15}
+            onChange={(v) => set("showdown_pause_s", v)}
+          />
+          <PaceSlider
+            label="Between other hands"
+            value={s.hand_pause_s}
+            max={10}
+            onChange={(v) => set("hand_pause_s", v)}
+          />
+          <PaceSlider
+            label="Before each street"
+            hint="A beat before the flop, turn and river. All-in runouts come a street at a time."
+            value={s.street_pause_s}
+            max={5}
+            onChange={(v) => set("street_pause_s", v)}
+          />
+        </Section>
       </TabsContent>
     </Tabs>
+  );
+}
+
+function PaceSlider(props: { label: string; hint?: string; value: number; max: number; onChange: (v: number) => void }) {
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between text-sm">
+        <span>{props.label}</span>
+        <span className="tabular-nums text-muted-foreground">{props.value}s</span>
+      </div>
+      <Slider min={0} max={props.max} step={0.5} value={[props.value]} onValueChange={([v]) => props.onChange(v)} aria-label={props.label} />
+      {props.hint && <p className="text-xs text-muted-foreground">{props.hint}</p>}
+    </div>
   );
 }
 

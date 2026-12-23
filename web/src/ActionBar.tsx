@@ -7,7 +7,7 @@ import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
 import { Card } from "./Card";
 import { useCountdown } from "./useCountdown";
-import { clamp, potSizedRaise } from "./poker";
+import { clamp, potSizedRaise, sortCards } from "./poker";
 import type { ActionKind, Hint, SeatView } from "./types";
 import { useChips } from "./display";
 import { typingInField } from "./turn";
@@ -63,7 +63,7 @@ export function ActionBar({
       if (key === "f" && has("fold")) onAct("fold");
       else if (key === "c" && has("check")) onAct("check");
       else if (key === "c" && has("call")) onAct("call");
-      else if ((key === "r" || key === "b") && canSize && sized < hi) onAct(sizeKind, sized);
+      else if ((key === "r" || key === "b") && canSize && (sized < hi || !has("all_in"))) onAct(sizeKind, sized);
       else if (key === "a" && e.shiftKey && has("all_in")) onAct("all_in");
       else if (key === "h" && onHint) askHint();
       else if (canSize && lo < hi && "1234".includes(key) && key !== "") setAmount(potSizedRaise(view, QUICK_SIZES[Number(key) - 1][1]));
@@ -144,7 +144,7 @@ export function ActionBar({
               Call {chips(view.to_call)}
             </Button>
           )}
-          {canSize && sized < hi && (
+          {canSize && (sized < hi || !legal.has("all_in")) && (
             <Button size="lg" onClick={() => onAct(sizeKind, sized)}>
               {sizeKind === "raise" ? "Raise to" : "Bet"} {chips(sized)}
             </Button>
@@ -258,21 +258,23 @@ export function MyHand({
   const bounty = (view.side_payments ?? []).filter((p) => p.game === "seven_deuce" && p.payee === view.my_seat);
   const claim = over && sevenDeuce && won && ranks === "27" && canShow && !bounty.length;
   const chipsFmt = (n: number) => n.toLocaleString();
+  const cards = sortCards(view.my_hole_cards);
+  const big = cards.length <= 4; // five or six cards stay a size down so they fit
   return (
-    <div className="flex items-end gap-3">
+    <div className="flex items-end justify-center gap-3">
       <div className={cn("flex -space-x-2", folded && !whatIf && "opacity-50")}>
-        {view.my_hole_cards.map((c, i) => {
+        {cards.map((c, i) => {
           const card = (
             <Card
               card={c}
-              size="lg"
+              size={big ? "xl" : "lg"}
               delay={i * 0.08}
               dim={folded && !(whatIf && whatIfCards.has(c))}
               glow={(view.board.length >= 3 && inBest.has(c) && !folded) || (whatIf !== null && whatIfCards.has(c)) || shown.has(c)}
             />
           );
           return (
-            <div key={`${view.hand_id}-${c}`} className="relative" style={{ rotate: `${(i - (view.my_hole_cards.length - 1) / 2) * 5}deg` }}>
+            <div key={`${view.hand_id}-${c}`} className="relative" style={{ rotate: `${(i - (cards.length - 1) / 2) * 5}deg` }}>
               {shown.has(c) && (
                 <span className="absolute -top-2 left-1/2 z-10 -translate-x-1/2 rounded-full bg-gold px-1.5 text-[9px] font-bold uppercase text-zinc-900">
                   shown

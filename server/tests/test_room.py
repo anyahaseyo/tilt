@@ -20,7 +20,7 @@ CARD = re.compile(r'"([2-9TJQKA][cdhs])"')
 
 
 def fast_manager(**options) -> RoomManager:
-    defaults = dict(bot_think_range=(0.0, 0.0), pause_between_hands_s=0.0, bot_sims=30, clock_scale=0.01)
+    defaults = dict(bot_think_range=(0.0, 0.0), pause_scale=0.0, bot_sims=30, clock_scale=0.01)
     return RoomManager(rng=random.Random(1), new_id=lambda: "r1", **(defaults | options))
 
 
@@ -598,7 +598,7 @@ def test_coach_notes_go_only_to_the_player_who_asked():
 
 def test_showing_cards_between_hands():
     async def scenario():
-        manager = fast_manager(pause_between_hands_s=5.0)
+        manager = fast_manager(pause_scale=1.0)
         room = await manager.create(RoomSettings(), 1)
         client = Client()
         host = await room.join("Host", client.send, host_token=room.host_token)

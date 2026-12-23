@@ -119,6 +119,9 @@ export interface RoomSettings {
   max_buy_in: number;
   max_seats: number;
   action_time_s: number;
+  showdown_pause_s: number;
+  hand_pause_s: number;
+  street_pause_s: number;
   time_bank_s: number;
   allow_rebuy: boolean;
   rabbit_hunting: boolean;

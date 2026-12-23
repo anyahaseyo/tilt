@@ -103,6 +103,9 @@ class SettingsChanges(_Message):
     reveal_bots: bool | None = None
     rabbit_hunting: bool | None = None
     show_bot_thinking: bool | None = None
+    showdown_pause_s: float | None = None
+    hand_pause_s: float | None = None
+    street_pause_s: float | None = None
     allow_hints: bool | None = None
     min_buy_in: Annotated[int, Field(ge=0, le=10**9)] | None = None
     max_buy_in: Annotated[int, Field(ge=0, le=10**9)] | None = None

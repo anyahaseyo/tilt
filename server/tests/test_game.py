@@ -296,7 +296,8 @@ def test_plo_deals_four_cards_and_limits_raises_to_the_pot():
         game.act(0, Action.raise_to(71))
     game.act(0, Action.raise_to(70))
     assert game.view_for_seat(1).max_raise == 230  # pot 100 + call 60 = 160 on top of 70
-    game.act(1, Action.all_in())  # all in means a pot-sized raise in PLO
+    assert ActionKind.ALL_IN not in game.view_for_seat(1).legal_actions  # the pot isn't the whole stack
+    game.act(1, Action.raise_to(230))
     assert game.view_for_seat(1).player(1).bet_this_street == 230
 
 
@@ -321,7 +322,13 @@ def test_plo_side_pots_and_chips_conserved():
         game.start_hand()
         while game.hand_in_progress:
             view = game.view_for_seat(game.to_act)
-            game.act(game.to_act, Action.all_in() if ActionKind.ALL_IN in view.legal_actions else Action.call())
+            if ActionKind.ALL_IN in view.legal_actions:
+                move = Action.all_in()
+            elif ActionKind.RAISE in view.legal_actions or ActionKind.BET in view.legal_actions:
+                move = Action(ActionKind.RAISE if ActionKind.RAISE in view.legal_actions else ActionKind.BET, view.max_raise)
+            else:
+                move = Action.call() if ActionKind.CALL in view.legal_actions else Action.check()
+            game.act(game.to_act, move)
         assert game.total_chips() == before
 
 
@@ -418,3 +425,77 @@ def test_straddle_chips_conserved_over_many_hands():
         game.start_hand()
         play_to_end(game)
         assert game.total_chips() == before
+
+
+def test_pot_limit_reraise_is_not_all_in():
+    # Pot limit: the biggest raise is the pot, far below the stack, so it isn't "all in".
+    game = make_game({0: 2000, 1: 2000, 2: 2000}, variant="PLO")
+    game.start_hand()
+    view = game.view_for_seat(game.to_act)
+    assert ActionKind.ALL_IN not in view.legal_actions and view.max_raise == 70
+    seat = game.to_act
+    game.act(seat, Action.raise_to(70))
+    last = game.view_for_seat(seat).action_log_this_hand[-1]
+    assert last.kind == ActionKind.RAISE and game.view_for_seat(seat).my_stack == 1930
+    with pytest.raises(IllegalAction):
+        game.act(game.to_act, Action.all_in())
+    # With a short stack the pot raise is the whole stack, and all in is offered.
+    short = make_game({0: 2000, 1: 2000, 2: 50}, variant="PLO")
+    short.start_hand()
+    assert short.to_act == 0
+    short.act(0, Action.call())
+    view = short.view_for_seat(1)  # small blind with 1990 behind: no all in
+    assert ActionKind.ALL_IN not in view.legal_actions
+
+
+def test_pot_limit_bot_shoves_the_pot_not_a_call():
+    from app.bots.decide import _raise
+
+    game = make_game({0: 2000, 1: 2000, 2: 2000}, variant="PLO")
+    game.start_hand()
+    view = game.view_for_seat(game.to_act)
+    assert _raise(view, 5000) == Action.raise_to(70)
+    nl = make_game({0: 2000, 1: 2000, 2: 2000})
+    nl.start_hand()
+    assert _raise(nl.view_for_seat(nl.to_act), 5000) == Action.all_in()
+
+
+def test_step_streets_waits_before_each_street():
+    game = make_game({0: 1000, 1: 1000})
+    game.step_streets = True
+    game.start_hand(RiggedDeck({0: "AsKs", 1: "7d2c"}, "2h3h9h4cTd"))
+    game.act(game.to_act, Action.call())
+    game.act(game.to_act, Action.check())
+    assert game.street_pending and game.to_act is None and game.hand_in_progress
+    assert game.view_for_seat(0).board == ()
+    game.deal_next_street()
+    assert not game.street_pending and len(game.view_for_seat(0).board) == 3 and game.to_act is not None
+    with pytest.raises(IllegalAction, match="no street"):
+        game.deal_next_street()
+    # All in on the flop: the turn and the river each wait their turn, then the hand ends.
+    game.act(game.to_act, Action.all_in())
+    game.act(game.to_act, Action.call())
+    boards = []
+    while game.hand_in_progress:
+        assert game.street_pending
+        game.deal_next_street()
+        boards.append(len(game.view_for_seat(0).board) if game.hand_in_progress else 5)
+    assert boards == [4, 5]
+    assert game.last_result.board == ("2h", "3h", "9h", "4c", "Td")
+
+
+def test_step_streets_with_run_it_twice():
+    game = make_game({0: 1000, 1: 1000}, run_it_twice=True)
+    game.step_streets = True
+    for seat in (0, 1):
+        game.set_run_twice(seat, True)
+    game.start_hand()
+    game.act(game.to_act, Action.all_in())
+    game.act(game.to_act, Action.call())
+    steps = 0
+    while game.hand_in_progress:
+        assert game.street_pending
+        game.deal_next_street()
+        steps += 1
+    assert len(game.last_result.boards) == 2 and steps >= 3
+    assert sum(game.last_result.net.values()) == 0

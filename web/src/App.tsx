@@ -261,7 +261,7 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
           )}
         </div>
 
-        <footer className="sticky bottom-0 flex flex-col items-center gap-3 pb-2 sm:flex-row sm:items-end">
+        <footer className="sticky bottom-0 flex flex-col items-center gap-3 pb-2">
           {view && (
             <MyHand
               view={view}
@@ -270,7 +270,7 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
               won={view.my_seat !== null && (result?.won[String(view.my_seat)] ?? 0) > 0}
             />
           )}
-          <div className="flex w-full flex-1 flex-col items-center gap-2 sm:items-end">
+          <div className="flex w-full max-w-3xl flex-col items-center gap-2">
             <AnimatePresence>
               {!myTurn && inHand && view && (
                 <PreActions key="pre" view={view} choice={preChoice} onChoose={setPreChoice} />

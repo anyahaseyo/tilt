@@ -13,7 +13,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Card } from "./Card";
 import { ClockRing } from "./Clock";
-import { blindSeats, describeAction } from "./poker";
+import { blindSeats, describeAction, sortCards } from "./poker";
 import { ARCHETYPES, type HandResult, type PlayerStats, type PlayerView, type RoomInfo, type RoomSeat, type SeatView } from "./types";
 import { useChips, useDisplay } from "./display";
 import type { SavedProfile } from "./profiles";
@@ -60,7 +60,7 @@ export function Table(props: Props) {
   const boardLabel = view.bomb_pot > 0 ? "Board" : "Run";
 
   return (
-    <div className="relative mx-auto aspect-[4/5] w-full max-w-5xl sm:aspect-[16/9]">
+    <div className="relative mx-auto aspect-[4/5] w-full max-w-5xl sm:aspect-[16/9] sm:max-w-[min(64rem,calc((100dvh-23rem)*16/9))]">
       <div className="felt absolute inset-[9%_7%] rounded-[50%] sm:inset-[10%_8%] sm:rounded-[999px]" />
 
       {/* Center: board, rabbit cards, pot, result. */}
@@ -227,7 +227,7 @@ function SeatPod({ view, viewAt, room, result, isHost, seat, player, roomSeat, i
       {!isMe && (
         <div className="-mb-3 flex h-11 items-end -space-x-3">
           {shown
-            ? shown.map((c) => <Card key={c} card={c} size="sm" />)
+            ? sortCards(shown).map((c) => <Card key={c} card={c} size="sm" />)
             : dealt && Array.from({ length: HOLE_CARDS[view.variant] }, (_, i) => <Card key={i} size="sm" delay={i * 0.05} />)}
         </div>
       )}

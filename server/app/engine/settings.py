@@ -28,6 +28,11 @@ class RoomSettings:
     max_seats: int = 9
     action_time_s: int = 30
     time_bank_s: int = 60
+    # Pacing, in seconds: after a hand that ended at showdown, after any other hand,
+    # and when the next street's cards come out (all-in runouts come a street at a time).
+    showdown_pause_s: float = 6.0
+    hand_pause_s: float = 3.0
+    street_pause_s: float = 1.0
     allow_rebuy: bool = True
     run_it_twice: bool = False
     bomb_pot_every_n: int = 0  # every nth hand is a bomb pot (0: only when the host calls one)
@@ -77,6 +82,8 @@ class RoomSettings:
             raise ValueError(f"max_seats must be between 2 and {max_players(self.variant)} for {self.variant}")
         if self.action_time_s <= 0 or self.time_bank_s < 0:
             raise ValueError("action_time_s must be positive and time_bank_s non-negative")
+        if not (0 <= self.showdown_pause_s <= 30 and 0 <= self.hand_pause_s <= 30 and 0 <= self.street_pause_s <= 10):
+            raise ValueError("pauses must be 0-30 seconds (0-10 between streets)")
         if self.bomb_pot_every_n < 0:
             raise ValueError("bomb_pot_every_n cannot be negative")
         if not 1 <= self.bomb_pot_bb <= MAX_BOMB_POT_BB:

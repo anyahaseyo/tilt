@@ -13,7 +13,7 @@ from app.rooms.room import RoomManager
 def fast_client():
     with TestClient(app) as client:
         app.state.rooms = RoomManager(
-            rng=random.Random(2), bot_think_range=(0.0, 0.0), pause_between_hands_s=0.0,
+            rng=random.Random(2), bot_think_range=(0.0, 0.0), pause_scale=0.0,
             bot_sims=30, clock_scale=0.05, store=app.state.store,
         )
         yield client

@@ -236,7 +236,8 @@ def _bet(view: SeatView, p: Personality, rng: random.Random, equity: float, stro
 def _raise(view: SeatView, to: int) -> Action:
     kind = ActionKind.RAISE if ActionKind.RAISE in view.legal_actions else ActionKind.BET
     if view.max_raise is not None and to >= SHOVE_SHARE * view.max_raise:
-        return Action.all_in()
+        # The biggest raise allowed: all in, or the pot in pot limit.
+        return Action.all_in() if ActionKind.ALL_IN in view.legal_actions else Action(kind, view.max_raise)
     return Action(kind, to)
 
 
