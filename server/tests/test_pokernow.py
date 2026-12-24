@@ -145,20 +145,47 @@ def test_imported_hands_feed_stats_and_are_stored_once():
     assert len(store.hands_for("Alice", source="pokernow")) == 3
 
 
-def test_import_endpoint_previews_renames_and_saves():
+def test_import_endpoint_needs_a_host_previews_renames_and_replaces():
     from fastapi.testclient import TestClient
 
     from app.main import app
 
     text = export(HAND_1, HAND_2, HAND_3)
     with TestClient(app) as client:
-        preview = client.post("/imports/pokernow", json={"csv": text, "dry_run": True}).json()
+        made = client.post("/rooms", json={"bots": 0}).json()
+        host = {"room_id": made["room_id"], "host_token": made["host_token"]}
+        post = lambda **body: client.post("/imports/pokernow", json={"csv": text, **host, **body})  # noqa: E731
+        bad = client.post("/imports/pokernow", json={"csv": text, "room_id": made["room_id"], "host_token": "nope"})
+        assert bad.status_code == 403 and bad.json()["detail"]["code"] == "not_host"
+        preview = post(dry_run=True).json()
         assert preview["hands"] == 3 and preview["saved"] == 0
         assert preview["players"][0] == {"name": "Alice", "hands": 3}
-        done = client.post("/imports/pokernow", json={"csv": text, "names": {"Cy": "Cyrus"}}).json()
-        assert done["saved"] + done["already_had"] == 3
+        first = post().json()
+        assert first["saved"] + first["already_had"] == 3
+        # Importing again with a rename replaces those hands under the new name.
+        again = post(names={"Cy": "Cyrus"}).json()
+        assert again["saved"] == 0 and again["already_had"] == 3
         players = {p["name"]: p for p in client.get("/players").json()}
         assert players["Cyrus"]["hands"] >= 2 and "Cy" not in players
-        again = client.post("/imports/pokernow", json={"csv": text, "names": {"Cy": "Cyrus"}}).json()
-        assert again["saved"] == 0 and again["already_had"] == 3
-        assert client.post("/imports/pokernow", json={"csv": ""}).status_code == 422
+        assert client.post("/imports/pokernow", json={"csv": "", **host}).status_code == 422
+
+
+def test_logs_played_in_cents():
+    cents = [line.replace("of 10", "of 0.10").replace("of 20", "of 0.20") for line in HAND_1]
+    cents = [line.replace("raises to 60", "raises to 0.60").replace("calls 60", "calls 0.60") for line in cents]
+    cents = [line.replace("bets 80", "bets 0.80").replace("calls 80", "calls 0.80") for line in cents]
+    cents = [line.replace("bets 100", "bets 1.00").replace("calls 100", "calls 1.00") for line in cents]
+    cents = [line.replace("collected 490", "collected 4.90").replace("(1000)", "(10.00)") for line in cents]
+    (hand,) = pokernow.parse(export(cents)).hands
+    assert hand.big_blind == 20  # counted in cents
+    assert hand.net == {"Alice": -240, "Bob": -10, "Cy": 250}
+
+
+def test_ids_with_dashes_and_first_run_labels():
+    dashed = [HAND_1[0].replace("(id: h1abc)", "(id: h1-a_b)").replace("No Limit Texas Hold'em", "Pot Limit Omaha Hi")]
+    (hand,) = pokernow.parse(export(dashed + HAND_1[1:])).hands
+    assert hand.hand_id == "pokernow-h1-a_b" and hand.variant.startswith("PLO")
+    labelled = [line.replace("Turn: ", "Turn (first run): ").replace("River: ", "River (first run): ") for line in HAND_3]
+    result = pokernow.parse(export(labelled))
+    assert result.unknown_lines == 0
+    assert result.hands[0].boards == [["2c", "7d", "Th", "Qs", "4d"], ["2c", "7d", "Th", "Ac", "9s"]]

@@ -129,3 +129,19 @@ def test_live_hint_is_the_coaches_pick_for_my_view():
     game.start_hand(RiggedDeck({0: "AsAh", 1: "7d2c", 2: "8h3c"}))
     advice = coach_advice(game.view_for_seat(0), random.Random(1), sims=40)
     assert advice["top"] == "bet/raise" and advice["size"] and advice["reason"]
+
+
+def test_coach_counts_a_shove_as_the_whole_stack():
+    from app.bots import coach as coach_module
+    from app.bots.coach import _advise
+
+    game = make_game({0: 300, 1: 1000, 2: 1000})
+    game.start_hand(RiggedDeck({0: "AsAh", 1: "7d2c", 2: "8h3c"}))
+    view = game.view_for_seat(0)
+    real = coach_module.decide
+    coach_module.decide = lambda *a, **k: Action.all_in()
+    try:
+        advice, _ = _advise(view, random.Random(1), sims=10)
+    finally:
+        coach_module.decide = real
+    assert advice["top"] == "bet/raise" and advice["size"] == view.max_raise == 300

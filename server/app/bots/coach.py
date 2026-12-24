@@ -60,7 +60,9 @@ def _advise(view: SeatView, rng: random.Random, sims: int) -> tuple[dict[str, An
         group = _GROUP[action.kind]
         picks[group] += 1
         if group == "bet/raise":
-            sizes.setdefault(group, []).append(action.amount)
+            # An all-in carries no amount: it is the biggest raise allowed.
+            size = view.max_raise if action.kind is ActionKind.ALL_IN and view.max_raise else action.amount
+            sizes.setdefault(group, []).append(size)
         reasons.setdefault(group, trace)
     top = picks.most_common(1)[0][0]
     trace = reasons[top]

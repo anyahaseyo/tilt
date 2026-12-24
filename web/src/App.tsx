@@ -71,7 +71,7 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [insightsTab, setInsightsTab] = useState("thinking");
   const [amount, setAmount] = useState<AmountRequest | null>(null);
-  const profiles = useProfiles();
+  const profiles = useProfiles(roomId);
   const [preChoice, setPreChoice] = useState<PreChoice | null>(null);
   usePreAction(api.view, preChoice, api.act);
   useTurnAlerts(api.view, api.viewAt, prefs.sounds);

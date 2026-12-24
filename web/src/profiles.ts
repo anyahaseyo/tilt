@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { hostToken } from "@/lib/storage";
 
 // Bots built from real players' hands (spec §7.4). The server keeps every finished hand.
 
@@ -38,7 +39,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-export function useProfiles() {
+/** `roomId`: the table whose host token proves the right to import logs. */
+export function useProfiles(roomId: string) {
   const [players, setPlayers] = useState<KnownPlayer[]>([]);
   const [profiles, setProfiles] = useState<SavedProfile[]>([]);
 
@@ -76,7 +78,7 @@ export function useProfiles() {
     importPokerNow: async (csv: string, names: Record<string, string>, dryRun: boolean) => {
       const summary = await call<ImportSummary>("/imports/pokernow", {
         method: "POST",
-        body: JSON.stringify({ csv, names, dry_run: dryRun }),
+        body: JSON.stringify({ csv, names, dry_run: dryRun, room_id: roomId, host_token: hostToken(roomId) ?? "" }),
       });
       if (!dryRun) await refresh();
       return summary;

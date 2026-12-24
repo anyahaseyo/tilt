@@ -21,11 +21,13 @@ from .hands import HandRecord, RecordedAction
 
 SUITS = {"♠": "s", "♥": "h", "♦": "d", "♣": "c", "s": "s", "h": "h", "d": "d", "c": "c"}
 _CARD = re.compile(r"(10|[2-9TJQKA])([♠♥♦♣shdc])")
-_START = re.compile(r"^-- starting hand #(\d+)(?:\s*\(id: (\w+)\))?\s*(?:\(([^)]*)\))?.*--$")
+_START = re.compile(r"^-- starting hand #(\d+)(?:\s*\(id: ([^)\s]+)\))?\s*(?:\(([^)]*)\))?.*--$")
 _END = re.compile(r"^-- ending hand #(\d+) --$")
 _ACTOR = re.compile(r'^"(.+?)" (.+)$')
 _STACK = re.compile(r'#\d+ "(.+?)" \((\d+(?:\.\d+)?)\)')
-_STREET = re.compile(r"^(Flop|Turn|River)\s*(\((?:second|2nd) run\))?:")
+_STREET = re.compile(r"^(Flop|Turn|River)\s*(?:\((first|1st|second|2nd) run\))?:")
+# Any amount with cents ("0.20", "(10.50)"): then the whole log is counted in cents.
+_CENTS = re.compile(r"(?:of|calls|bets|to|collected) \d+\.\d|\(\d+\.\d+\)")
 _UNCALLED = re.compile(r'^Uncalled bet of (\d+(?:\.\d+)?) returned to "(.+?)"')
 _NUM = r"(\d+(?:\.\d+)?)"
 _BLIND = r"(small blind|big blind|straddle|missing big blind|missed big blind)"
@@ -54,8 +56,10 @@ class ImportResult:
 def parse(text: str) -> ImportResult:
     """Every complete hand in a PokerNow log export."""
     result = ImportResult()
+    entries = _entries(text)
+    scale = 100 if any(_CENTS.search(e) for e in entries) else 1
     block: list[str] | None = None
-    for entry in _entries(text):
+    for entry in entries:
         if _START.match(entry):
             if block is not None:
                 result.skipped_hands += 1  # no ending line: the export started or stopped mid-hand
@@ -63,7 +67,7 @@ def parse(text: str) -> ImportResult:
         elif block is not None:
             block.append(entry)
             if _END.match(entry):
-                _add_hand(block, result)
+                _add_hand(block, result, scale)
                 block = None
     if block is not None:
         result.skipped_hands += 1
@@ -129,8 +133,9 @@ def _number(s: str) -> float:
         return 0.0
 
 
-def _chips(s: str) -> int:
-    return round(float(s))
+def _chips(s: str, scale: int = 1) -> int:
+    """Chips as a whole number; with scale 100, a log played in cents counts cents."""
+    return round(float(s) * scale)
 
 
 def _name(raw: str) -> str:
@@ -141,7 +146,7 @@ def _cards(s: str) -> list[str]:
     return [("T" if r == "10" else r) + SUITS[u] for r, u in _CARD.findall(s)]
 
 
-def _add_hand(lines: list[str], result: ImportResult) -> None:
+def _add_hand(lines: list[str], result: ImportResult, scale: int = 1) -> None:
     start = _START.match(lines[0])
     assert start is not None
     number, hand_key, game = start.group(1), start.group(2), (start.group(3) or "")
@@ -165,7 +170,7 @@ def _add_hand(lines: list[str], result: ImportResult) -> None:
             continue
         if m := _STREET.match(line):
             new = _cards(line[line.rfind("[") :]) if "[" in line else _cards(line)
-            if m.group(2):  # the second run of a run-it-twice
+            if m.group(2) in ("second", "2nd"):  # the second run of a run-it-twice
                 while len(boards) < 2:
                     boards.append([])
                 if not boards[1]:
@@ -178,7 +183,7 @@ def _add_hand(lines: list[str], result: ImportResult) -> None:
             continue
         if m := _UNCALLED.match(line):
             p = _name(m.group(2))
-            returned[p] = returned.get(p, 0) + _chips(m.group(1))
+            returned[p] = returned.get(p, 0) + _chips(m.group(1), scale)
             continue
         if line.startswith(_IGNORED):
             continue
@@ -188,12 +193,12 @@ def _add_hand(lines: list[str], result: ImportResult) -> None:
         p, rest = _name(m.group(1)), m.group(2)
         if mm := re.match(rf"posts an? {_BLIND} of {_NUM}", rest):
             if mm.group(1) == "big blind":
-                big_blind = _chips(mm.group(2))
+                big_blind = _chips(mm.group(2), scale)
             posted_blind = True  # live blinds are replayed from _blinds()
         elif mm := re.match(rf"posts an? (?:missing|missed|dead) small blind of {_NUM}", rest):
-            antes[p] = antes.get(p, 0) + _chips(mm.group(1))  # dead: not part of the bet to call
+            antes[p] = antes.get(p, 0) + _chips(mm.group(1), scale)  # dead: not part of the bet to call
         elif mm := re.match(rf"posts an? (?:ante|bomb pot bet|bomb pot) of {_NUM}", rest):
-            antes[p] = antes.get(p, 0) + _chips(mm.group(1))
+            antes[p] = antes.get(p, 0) + _chips(mm.group(1), scale)
         elif rest.startswith("folds"):
             events.append((street, p, "fold", 0))
         elif rest.startswith("checks"):
@@ -202,11 +207,11 @@ def _add_hand(lines: list[str], result: ImportResult) -> None:
             kind = {"calls": "call", "bets": "bet", "raises to": "raise"}[mm.group(1)]
             if mm.group(3) and kind != "call":
                 kind = "all_in"
-            events.append((street, p, kind, _chips(mm.group(2))))
+            events.append((street, p, kind, _chips(mm.group(2), scale)))
         elif rest.startswith("shows"):
             shown[p] = _cards(rest)
         elif mm := re.match(rf"collected {_NUM}", rest):
-            won[p] = won.get(p, 0) + _chips(mm.group(1))
+            won[p] = won.get(p, 0) + _chips(mm.group(1), scale)
         elif rest.startswith(("wins", "mucks", "stand up", "sit back", "quits", "joined")):
             continue
         else:
@@ -219,7 +224,7 @@ def _add_hand(lines: list[str], result: ImportResult) -> None:
     # Replay the actions both ways a call can be written ("calls 60" as the total or as
     # chips added) and keep the reading whose pot matches what was collected.
     for calls_are_totals in (True, False):
-        built = _replay(events, players, antes, _blinds(lines), calls_are_totals)
+        built = _replay(events, players, antes, _blinds(lines, scale), calls_are_totals)
         if built is None:
             continue
         actions, spent = built
@@ -253,14 +258,14 @@ def _add_hand(lines: list[str], result: ImportResult) -> None:
     ))
 
 
-def _blinds(lines: list[str]) -> dict[str, int]:
+def _blinds(lines: list[str], scale: int = 1) -> dict[str, int]:
     """Live blinds and straddles: what each player has in before the first action."""
     posted: dict[str, int] = {}
     for line in lines:
         m = _ACTOR.match(line)
         if m and (mm := re.match(rf"posts an? {_BLIND} of {_NUM}", m.group(2))):
             p = _name(m.group(1))
-            posted[p] = posted.get(p, 0) + _chips(mm.group(2))
+            posted[p] = posted.get(p, 0) + _chips(mm.group(2), scale)
         if _STREET.match(line):
             break
     return posted

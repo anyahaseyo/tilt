@@ -49,7 +49,7 @@ export function ImportLog({ api }: { api: ProfilesApi }) {
       const renames = Object.fromEntries(Object.entries(names).filter(([from, to]) => to.trim() && to.trim() !== from));
       const done = await api.importPokerNow(csv, renames, false);
       toast.success(`Imported ${done.saved} hand${done.saved === 1 ? "" : "s"}`, {
-        description: done.already_had ? `${done.already_had} were already saved.` : "Make a bot from anyone with 20 or more hands.",
+        description: done.already_had ? `${done.already_had} were already saved and have been updated.` : "Make a bot from anyone with 20 or more hands.",
       });
       setOpen(false);
       reset();

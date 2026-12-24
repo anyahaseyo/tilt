@@ -60,7 +60,7 @@ export function Table(props: Props) {
   const boardLabel = view.bomb_pot > 0 ? "Board" : "Run";
 
   return (
-    <div className="relative mx-auto aspect-[4/5] w-full max-w-5xl sm:aspect-[16/9] sm:max-w-[min(64rem,calc((100dvh-23rem)*16/9))]">
+    <div className="relative mx-auto aspect-[4/5] w-full max-w-5xl sm:aspect-[16/9] sm:max-w-[min(64rem,max(30rem,calc((100dvh-23rem)*16/9)))]">
       <div className="felt absolute inset-[9%_7%] rounded-[50%] sm:inset-[10%_8%] sm:rounded-[999px]" />
 
       {/* Center: board, rabbit cards, pot, result. */}

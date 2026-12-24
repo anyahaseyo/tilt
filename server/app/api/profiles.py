@@ -1,5 +1,6 @@
 """Players with stored hands, and the bot profiles built from them."""
 
+import secrets
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -46,14 +47,21 @@ class PokerNowImport(BaseModel):
     # Renames, old -> new, e.g. to merge "ranen" and "Ranen 2" into "Ranen".
     names: dict[Annotated[str, Field(max_length=80)], Annotated[str, Field(min_length=1, max_length=40)]] = {}
     dry_run: bool = False  # preview: what would be imported, saving nothing
+    # Only a room's host may add hands: they shape every bot built from those players.
+    room_id: Annotated[str, Field(max_length=64)]
+    host_token: Annotated[str, Field(max_length=128)]
 
 
 @router.post("/imports/pokernow")
 def import_pokernow(body: PokerNowImport, request: Request) -> dict[str, Any]:
-    """Hands from a PokerNow log export, for stats and for bots that play like those players."""
+    """Hands from a PokerNow log export, for stats and for bots that play like those players.
+    Importing a log again replaces its hands, so a re-import can fix names."""
+    room = request.app.state.rooms.rooms.get(body.room_id)
+    if room is None or not secrets.compare_digest(room.host_token, body.host_token):
+        raise HTTPException(403, {"code": "not_host", "message": "only a table's host can import logs"})
     parsed = pokernow.parse(body.csv)
     hands = pokernow.rename(parsed.hands, body.names)
-    saved = 0 if body.dry_run else sum(get_store(request).add_hand(h) for h in hands)
+    saved = 0 if body.dry_run else sum(get_store(request).add_hand(h, replace=True) for h in hands)
     counts: dict[str, int] = {}
     for h in hands:
         for p in h.players:

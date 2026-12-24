@@ -56,9 +56,14 @@ class Store:
 
     # ---- hands ----
 
-    def add_hand(self, hand: HandRecord) -> bool:
-        """Save a hand. Returns False if a hand with that id is already stored."""
+    def add_hand(self, hand: HandRecord, replace: bool = False) -> bool:
+        """Save a hand. Returns False if a hand with that id is already stored; with
+        `replace`, that stored copy is swapped for this one (e.g. a re-import with renames)."""
         with self.lock, self.db:
+            if replace:
+                had = self.db.execute("SELECT 1 FROM hands WHERE id = ?", (hand.hand_id,)).fetchone()
+                self.db.execute("DELETE FROM hand_players WHERE hand_id = ?", (hand.hand_id,))
+                self.db.execute("DELETE FROM hands WHERE id = ?", (hand.hand_id,))
             cur = self.db.execute(
                 "INSERT OR IGNORE INTO hands (id, source, saved_at, data) VALUES (?, ?, ?, ?)",
                 (hand.hand_id, hand.source, time.time(), json.dumps(hand.to_dict())),
@@ -69,7 +74,7 @@ class Store:
                 "INSERT OR IGNORE INTO hand_players (hand_id, player) VALUES (?, ?)",
                 [(hand.hand_id, p) for p in hand.players],
             )
-        return True
+        return not (replace and had)
 
     def hands_for(self, player: str, source: str | None = None) -> list[HandRecord]:
         sql = "SELECT h.data FROM hands h JOIN hand_players p ON p.hand_id = h.id WHERE p.player = ?"
