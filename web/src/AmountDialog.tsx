@@ -20,6 +20,8 @@ export interface AmountRequest {
   initial: number;
   confirm: string;
   onConfirm: (amount: number) => void;
+  /** A second choice that confirms a set amount (e.g. sitting back down with what you had). */
+  alternative?: { label: string; amount: number };
 }
 
 /** Pick a chip amount: buying in, topping up, or the host setting a stack. */
@@ -80,6 +82,18 @@ function AmountBody({ request: r, onClose }: { request: AmountRequest; onClose: 
         <Button type="button" variant="ghost" onClick={onClose}>
           Cancel
         </Button>
+        {r.alternative && (
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => {
+              r.onConfirm(r.alternative!.amount);
+              onClose();
+            }}
+          >
+            {r.alternative.label}
+          </Button>
+        )}
         <Button type="submit" disabled={!valid}>
           {r.confirm}
         </Button>

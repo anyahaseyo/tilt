@@ -10,14 +10,19 @@ export const DEFAULT_SETTINGS: RoomSettings = {
   max_buy_in: 4000,
   max_seats: 9,
   action_time_s: 30,
+  showdown_pause_s: 6,
+  hand_pause_s: 3,
+  street_pause_s: 1,
   time_bank_s: 60,
   allow_rebuy: true,
   rabbit_hunting: false,
   seat_approval: false,
   reveal_bots: false,
   show_bot_thinking: true,
+  allow_hints: false,
   straddle: false,
   run_it_twice: false,
+  run_twice_vote_s: 10,
   bomb_pot_every_n: 0,
   bomb_pot_bb: 2,
   bomb_pot_double_board: false,
@@ -44,6 +49,7 @@ export function settingsErrors(s: RoomSettings): Partial<Record<keyof RoomSettin
   if (s.min_buy_in > s.starting_stack) errors.min_buy_in = "Above the starting stack";
   if (s.max_buy_in && s.max_buy_in < s.starting_stack) errors.max_buy_in = "Below the starting stack";
   if (s.action_time_s < 5) errors.action_time_s = "At least 5 seconds";
+  if (!(s.run_twice_vote_s >= 3 && s.run_twice_vote_s <= 60)) errors.run_twice_vote_s = "3 to 60 seconds";
   if (!(s.bomb_pot_bb >= 1 && s.bomb_pot_bb <= 5)) errors.bomb_pot_bb = "1 to 5 big blinds";
   if (s.bomb_pot_every_n < 0) errors.bomb_pot_every_n = "Can't be negative";
   if (!(s.seven_deuce_bb >= 1 && s.seven_deuce_bb <= 100)) errors.seven_deuce_bb = "1 to 100 big blinds";

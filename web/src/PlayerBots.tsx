@@ -1,11 +1,21 @@
-import { Trash2, UserRoundPlus } from "lucide-react";
+import { Armchair, Trash2, UserRoundPlus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { ImportLog } from "./ImportLog";
 import { MIN_HANDS, type ProfilesApi } from "./profiles";
 
 /** Host panel section: turn anyone with enough recorded hands into a bot that plays like them. */
-export function PlayerBots({ api, open }: { api: ProfilesApi; open: boolean }) {
+export function PlayerBots({
+  api,
+  open,
+  onSeat,
+}: {
+  api: ProfilesApi;
+  open: boolean;
+  /** Put a saved bot in the first empty seat (absent when the table is full). */
+  onSeat?: (profileId: number) => void;
+}) {
   const [busy, setBusy] = useState<string | null>(null);
   const { refresh } = api;
   useEffect(() => {
@@ -31,9 +41,10 @@ export function PlayerBots({ api, open }: { api: ProfilesApi; open: boolean }) {
         <p className="text-xs text-muted-foreground">
           Every hand played here is saved. A bot built from a player copies their measured style (how many hands they
           play, raise and bet). Under 300 hands it leans toward the nearest standard style, since small samples are
-          noisy. Needs at least {MIN_HANDS} hands.
+          noisy. Needs at least {MIN_HANDS} hands. Import your PokerNow games to add your friends' hands.
         </p>
       </div>
+      <ImportLog api={api} />
       {api.players.length === 0 && <p className="text-sm text-muted-foreground">No hands recorded yet.</p>}
       <div className="space-y-1">
         {api.players.slice(0, 12).map((p) => (
@@ -64,6 +75,15 @@ export function PlayerBots({ api, open }: { api: ProfilesApi; open: boolean }) {
                   {p.hands} hands{p.style.closest_archetype ? ` · ${p.style.closest_archetype.replace("_", " ")}-like` : ""}
                 </div>
               </div>
+              {onSeat && (
+                <Button size="sm" variant="secondary" onClick={() => {
+                    onSeat(p.id);
+                    toast.success(`Seated a bot like ${p.based_on}`);
+                  }}
+                  aria-label={`seat ${p.name}`}>
+                  <Armchair /> Seat
+                </Button>
+              )}
               <Button size="icon-sm" variant="ghost" onClick={() => void api.remove(p.id)} aria-label={`delete ${p.name}`}>
                 <Trash2 />
               </Button>

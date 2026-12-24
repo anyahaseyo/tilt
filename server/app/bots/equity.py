@@ -63,3 +63,39 @@ def estimate_equity(
         if best:
             score += 1.0 / ties
     return score / sims
+
+
+def equity_vs_hands(
+    hole: tuple[str, ...] | list[str],
+    board: tuple[str, ...] | list[str],
+    others: list[tuple[str, ...]] | list[list[str]],
+    rng: random.Random,
+    sims: int = 300,
+) -> float:
+    """Share of the pot we win against these exact hands (e.g. ones shown at showdown),
+    over runouts of the cards not yet on `board`. Exact when the board is complete."""
+    if not others:
+        return 1.0
+    omaha = len(hole) >= 4
+    rank = omaha_rank if omaha else lambda h, b: _EVALUATOR.evaluate(b, h)
+    mine = [_INT[c] for c in hole]
+    theirs = [[_INT[c] for c in o] for o in others]
+    known = [_INT[c] for c in board]
+    used = set(hole) | set(board) | {c for o in others for c in o}
+    deck = [_INT[c] for c in FULL_DECK if c not in used]
+    missing = 5 - len(known)
+    if missing == 0:
+        sims = 1
+    elif omaha:
+        sims = max(40, sims // PLO_SIM_DIVISOR)
+    score = 0.0
+    for _ in range(sims):
+        full_board = known + rng.sample(deck, missing)
+        me = rank(mine, full_board)
+        ranks = [rank(t, full_board) for t in theirs]
+        best = min(ranks)
+        if me < best:
+            score += 1.0
+        elif me == best:
+            score += 1.0 / (1 + ranks.count(best))
+    return score / sims

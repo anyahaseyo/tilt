@@ -25,6 +25,8 @@ export function HostPanel({
 }) {
   const room = api.room;
   if (!room) return null;
+  const taken = new Set([...room.seats.map((s) => s.seat), ...room.pending.map((r) => r.seat)]);
+  const firstEmpty = Array.from({ length: room.settings.max_seats }, (_, i) => i).find((i) => !taken.has(i));
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
@@ -86,7 +88,7 @@ export function HostPanel({
           {/* Keyed on the server's settings so an outside change resets the draft. */}
           <SettingsEditor key={JSON.stringify(room.settings)} api={api} current={room.settings} seatsTaken={room.seats.length} />
           <Separator />
-          <PlayerBots api={profiles} open={open} />
+          <PlayerBots api={profiles} open={open} onSeat={firstEmpty === undefined ? undefined : (id) => api.addBot(firstEmpty, `profile:${id}`)} />
         </div>
       </SheetContent>
     </Sheet>

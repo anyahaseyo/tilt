@@ -7,6 +7,25 @@ import { useChips } from "./display";
 import type { CoachNote, CoachNotes, MoveGroup } from "./types";
 
 const MOVE: Record<string, string> = { fold: "fold", check: "check", call: "call", bet: "bet", raise: "raise to", all_in: "all in" };
+const DOING: Record<string, string> = { fold: "folding", check: "checking", call: "calling", bet: "betting", raise: "raising", all_in: "going all in" };
+const BEST: Record<string, string> = { fold: "Fold", check: "Check", call: "Call", "bet/raise": "Bet or raise" };
+
+/** "Raise to ~120", "Bet ~40", "Call 60", "Fold". */
+function bestMove(d: CoachNote, chips: (n: number) => string): string {
+  const { top, size } = d.coach;
+  if (top === "bet/raise" && size) return `${d.to_call ? "Raise to" : "Bet"} ~${chips(size)}`;
+  if (top === "call" && d.to_call) return `Call ${chips(d.to_call)}`;
+  return BEST[top];
+}
+
+/** What the cards shown at showdown say about a decision, in plain words. */
+function hindsightText(d: CoachNote): string {
+  const pct = d.hindsight_pct!;
+  if (d.street === "river") {
+    return pct === 100 ? "You had the best hand against the cards shown." : pct === 0 ? "You were already beaten by the cards shown." : "It was a split against the cards shown.";
+  }
+  return `Against the cards shown, you'd win ${pct}% from here.`;
+}
 
 /** The Coach tab: my decisions from each hand beside what a solid player would do. */
 export function CoachTab({ coaching, on }: { coaching: CoachNotes[]; on: boolean }) {
@@ -15,7 +34,8 @@ export function CoachTab({ coaching, on }: { coaching: CoachNotes[]; on: boolean
       <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
         Turn on <span className="font-medium text-foreground">Coach notes</span> in the Display menu. After each hand you play,
         you'll see what a solid player (the tight-aggressive bot) would have done at each of your decisions, from exactly what
-        you could see.
+        you could see. When opponents show their cards, you'll also see how your hand stood against them. The coach is a
+        solid-player heuristic with win-chance sims, not a solver, so treat close calls as close.
       </p>
     );
   }
@@ -26,6 +46,7 @@ export function CoachTab({ coaching, on }: { coaching: CoachNotes[]; on: boolean
     <div className="space-y-6">
       {coaching.slice(0, 10).map((c) => {
         const differ = c.decisions.filter((d) => !d.agrees).length;
+        const firstMiss = c.decisions.find((d) => !d.agrees);
         return (
           <section key={c.hand_id} className="space-y-2">
             <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -34,6 +55,7 @@ export function CoachTab({ coaching, on }: { coaching: CoachNotes[]; on: boolean
                 {differ ? `${differ} to review` : "all solid"}
               </span>
             </h3>
+            {firstMiss && <Summary d={firstMiss} more={differ - 1} />}
             {c.decisions.map((d, i) => (
               <Note key={i} d={d} />
             ))}
@@ -44,11 +66,23 @@ export function CoachTab({ coaching, on }: { coaching: CoachNotes[]; on: boolean
   );
 }
 
+/** The hand's main lesson: the first place the coach would have played it differently. */
+function Summary({ d, more }: { d: CoachNote; more: number }) {
+  const chips = useChips();
+  return (
+    <p className="rounded-lg bg-gold/10 px-3 py-2 text-sm">
+      {d.street === "preflop" ? "Preflop" : `On the ${d.street}`}, instead of {DOING[d.you.kind] ?? d.you.kind}, the coach would{" "}
+      <span className="font-semibold">{bestMove(d, chips).toLowerCase()}</span>.
+      {more > 0 && <span className="text-muted-foreground"> {more} more below.</span>}
+    </p>
+  );
+}
+
 function Note({ d }: { d: CoachNote }) {
   const chips = useChips();
   const you = `${MOVE[d.you.kind] ?? d.you.kind}${d.you.amount && d.you.kind !== "call" ? ` ${chips(d.you.amount)}` : ""}`;
   const mix = Object.entries(d.coach.mix) as [MoveGroup, number][];
-  const top = `${d.coach.top}${d.coach.top === "bet/raise" && d.coach.size ? ` ~${chips(d.coach.size)}` : ""}`;
+  const top = bestMove(d, chips);
   return (
     <motion.div
       initial={{ opacity: 0, y: 4 }}
@@ -72,8 +106,8 @@ function Note({ d }: { d: CoachNote }) {
         <Badge variant="secondary" className="capitalize">
           You: {you}
         </Badge>
-        <span className="flex items-center gap-1 capitalize">
-          <GraduationCap className="size-4 text-gold" /> Coach: <span className="font-semibold">{top}</span>
+        <span className="flex items-center gap-1">
+          <GraduationCap className="size-4 text-gold" /> Best move: <span className="font-semibold">{top}</span>
         </span>
         <span className={cn("ml-auto flex items-center gap-1 text-xs font-medium", d.agrees ? "text-primary" : "text-gold")}>
           {d.agrees ? <Check className="size-3.5" /> : <X className="size-3.5" />}
@@ -81,6 +115,11 @@ function Note({ d }: { d: CoachNote }) {
         </span>
       </div>
       {d.coach.reason && <p className="text-sm text-muted-foreground">{d.coach.reason.replace(/\bits\b/g, "a solid")}</p>}
+      {d.hindsight_pct !== undefined && (
+        <p className="text-xs text-muted-foreground">
+          <span className="font-medium text-foreground">Hindsight:</span> {hindsightText(d)}
+        </p>
+      )}
       <div className="flex flex-wrap gap-1.5 text-xs">
         {mix.length > 1 &&
           mix.map(([move, share]) => (

@@ -28,20 +28,24 @@ Open http://localhost:5173, enter your name, pick the bots and the table setting
 
 **Behind the scenes** opens a panel with three tabs. *Bot thinking* shows each bot decision from the last hand: its hand strength or chance to win, the pot odds, its personality's ranges, the dice it rolled, and the reason. It appears only after the hand ends, never during it, and the host can turn it off (it also gives away who the bots are). *Stats* shows each player's measured VPIP, PFR, 3-bet, aggression, c-bet and showdown rates, with each bot's personality targets beside its own, and each bot's mood: tilt, confidence, what set it off (a bad beat, a big loss, folding the best hand to a bluff) and its tells. *Hand log* lists every hand with its actions and the cards shown at showdown.
 
+**Pace** (Clock tab of the table settings): how long the table waits after a showdown (6 s), between other hands (3 s) and before each street (1 s). All-in runouts come a street at a time.
+
 **Display** holds your own preferences, kept in your browser: a four-colour deck, amounts in big blinds instead of chips, a HUD that shows each player's VPIP / PFR / aggression and hand count under their seat, turn sounds, and coach notes.
 
 While you wait for your turn you can tick **Check / Fold**, **Check** or **Call any**, and it's sent the moment your turn comes. On your turn, the keyboard works too: **F** fold, **C** check/call, **R** bet/raise the chosen size, **1–4** pick a size, **Shift+A** all in. With turn sounds on you get a chime (and a buzz on phones) when it's your turn and again when your clock is nearly out; if the tab is in the background, its title flashes.
 
 After a hand you folded, you see what your cards would have made with the rest of the board (using the rabbit cards if the hand ended early and rabbit hunting is on), and whether that would have beaten the winning hand when someone showed it. Between hands you can **Show cards** to the table, or click a single card to show just that one.
 
-**Coach notes** (Display menu): after each hand you play, the Coach tab in Behind the scenes shows what a solid tight-aggressive player would have done at each of your decisions, from exactly what you could see, with its reasoning. Decisions where you differ are flagged. Only you get your notes.
+**Coach notes** (Display menu): after each hand you play, the Coach tab in Behind the scenes shows what a solid tight-aggressive player would have done at each of your decisions, from exactly what you could see, with its reasoning. Each note gives the **best move** (with a size for bets and raises), and each hand opens with its main lesson ("Preflop, instead of calling, the coach would raise to ~60"). When opponents show down, **Hindsight** says how your hand stood against the cards they showed. Only you get your notes. The coach is a solid-player heuristic with win-chance sims, not a solver.
+
+**Live hints**: on your turn, press **Hint** (or H) to see what the coach would do right now, with a "Use this size" button. Hints work when you're the only person seated (practice against bots), or for everyone when the host turns on *Coach hints for everyone* (Host → Table), so nobody gets a hidden edge.
 
 ### Table extras and side games
 
 The host sets these when creating the table or later in the **Host** panel (they apply from the next hand):
 
 - **Straddle** (Game tab): the player after the big blind posts two big blinds and acts last before the flop. Raises over it must be at least another straddle. Needs three or more players.
-- **Run it twice** (Game tab): when players are all in before the river, the rest of the board is dealt twice and each run wins half the pot, if every all-in player agrees. Each player chooses in their **Display** menu ("Run it twice when I'm all in", on by default); most bots agree.
+- **Run it twice** (Game tab): when players are all in before the river, the rest of the board is dealt twice and each run wins half the pot, if everyone left in the hand agrees. Each person is asked (**Yes, twice** / **No, once**) with a short timer (10 s by default; no answer counts as no). Most bots agree.
 - **Bomb pots** (Extras tab): everyone posts 1–5 big blinds and play starts on the flop. Set one every *n* hands, or press **Bomb pot next hand** in the Host panel. Bomb pots can be played as another game (e.g. PLO at a Hold'em table) and on **two boards**, where each pot is split between the best hand on each board. A 5- or 6-card PLO double board drops to fewer cards when the table is too big for one deck (5-card fits 7 players, 4-card fits 9). Bomb pots count in everyone's chips but not in the style stats bots are built from.
 - **7-2 game**: win a pot with 7-2 and show it, and everyone else dealt in pays you a bounty (2 BB by default). Win at showdown and it's automatic; win without one and you get a **Show your 7-2 to collect** button. Bots claim theirs.
 - **Nit game**: everyone holds a nit (the badge under their seat) until they win a pot. When only one player still holds one, they pay each player who won a pot that round (10 BB by default), and a new round starts.
@@ -51,7 +55,9 @@ The host sets these when creating the table or later in the **Host** panel (they
 
 ### Bots that play like your friends
 
-Every finished hand is saved to `server/data/tilt.db` (SQLite; set `TILT_DB` to move it). In the **Host** panel, *Bots from real players* lists everyone with saved hands; **Make bot** builds a bot from a player's measured stats once they have 20 hands. Under 300 hands it leans toward the closest standard style, since small samples are noisy. The bot then shows up in every empty seat's **+ Bot** menu, and "Surprise me" can pick it too.
+Every finished hand is saved to `server/data/tilt.db` (SQLite; set `TILT_DB` to move it). In the **Host** panel, *Bots from real players* lists everyone with saved hands; **Make bot** builds a bot from a player's measured stats once they have 20 hands. Under 300 hands it leans toward the closest standard style, since small samples are noisy. The bot then shows up in every empty seat's **+ Bot** menu, and "Surprise me" can pick it too; **Seat** puts it straight into the first empty seat.
+
+**PokerNow logs**: in a PokerNow game, open the log and press *Download full log*. In *Bots from real players*, **Import PokerNow log** reads the CSV and shows each player and their hand count. Rename anyone to match their name here, or give two spellings the same name to merge them. Then import, and make bots of your friends to practise against. Only what the whole table saw is kept (actions, boards, cards shown, chips), never the exporter's own hole cards. Importing a log twice adds nothing. Lines the importer doesn't understand are listed in the preview, and a hand whose chips don't add up is left out.
 
 ### Moods
 
@@ -60,6 +66,8 @@ Bots tilt after a bad beat, a big lost pot or being bluffed off the best hand, a
 ```bash
 cd server && uv run python -m app.bots.calibrate --hands 2000
 ```
+
+Standing up remembers your chips: when you sit back down you can **Sit back with** what you had, or bring a fresh buy-in.
 
 Refreshing the page, or losing the connection, puts you back in the same seat. While you're away you aren't dealt in, and on your turn you get the action clock only (not your time bank).
 

@@ -16,6 +16,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { savedName } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import { ActionBar, MyHand } from "./ActionBar";
+import { RunTwicePrompt } from "./RunTwicePrompt";
 import { AmountDialog, type AmountRequest } from "./AmountDialog";
 import { DisplayContext, type DisplayPrefs, loadPrefs, savePrefs } from "./display";
 import { HostPanel } from "./HostPanel";
@@ -64,13 +65,13 @@ export default function App() {
 
 function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave: () => void }) {
   const [prefs, setPrefs] = useState(loadPrefs);
-  const api = useRoom(roomId, name, prefs.coach, prefs.runTwice);
+  const api = useRoom(roomId, name, prefs.coach);
   const { view, room, result, connection } = api;
   const [hostOpen, setHostOpen] = useState(false);
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [insightsTab, setInsightsTab] = useState("thinking");
   const [amount, setAmount] = useState<AmountRequest | null>(null);
-  const profiles = useProfiles();
+  const profiles = useProfiles(roomId);
   const [preChoice, setPreChoice] = useState<PreChoice | null>(null);
   usePreAction(api.view, preChoice, api.act);
   useTurnAlerts(api.view, api.viewAt, prefs.sounds);
@@ -131,12 +132,21 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
     if (!room) return;
     setAmount({
       title: `Sit in seat ${seat + 1}`,
-      description: room.settings.seat_approval && !api.isHost ? "The host will be asked to let you in." : "How many chips do you bring?",
+      description:
+        room.settings.seat_approval && !api.isHost
+          ? "The host will be asked to let you in."
+          : view?.left_with
+            ? `You stood up with ${view.left_with.toLocaleString()}. Sit back with that, or bring a fresh buy-in.`
+            : "How many chips do you bring?",
       min: lo,
       max: hi,
       initial: room.settings.starting_stack,
       confirm: room.settings.seat_approval && !api.isHost ? "Ask to sit" : "Sit down",
       onConfirm: (buyIn) => api.sit(seat, buyIn),
+      // Back after standing up: keep the chips you had, or pick a fresh buy-in above.
+      alternative: view?.left_with
+        ? { label: `Sit back with ${view.left_with.toLocaleString()}`, amount: view.left_with }
+        : undefined,
     });
   };
 
@@ -191,11 +201,6 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
               <DropdownMenuCheckboxItem checked={prefs.coach} onCheckedChange={(on) => setPref("coach", on === true)}>
                 Coach notes after each hand
               </DropdownMenuCheckboxItem>
-              {room?.settings.run_it_twice && (
-                <DropdownMenuCheckboxItem checked={prefs.runTwice} onCheckedChange={(on) => setPref("runTwice", on === true)}>
-                  Run it twice when I'm all in
-                </DropdownMenuCheckboxItem>
-              )}
             </DropdownMenuContent>
           </DropdownMenu>
           <Tooltip>
@@ -261,7 +266,7 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
           )}
         </div>
 
-        <footer className="sticky bottom-0 flex flex-col items-center gap-3 pb-2 sm:flex-row sm:items-end">
+        <footer className="sticky bottom-0 flex flex-col items-center gap-3 pb-2">
           {view && (
             <MyHand
               view={view}
@@ -270,9 +275,10 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
               won={view.my_seat !== null && (result?.won[String(view.my_seat)] ?? 0) > 0}
             />
           )}
-          <div className="flex w-full flex-1 flex-col items-center gap-2 sm:items-end">
+          <div className="flex w-full max-w-3xl flex-col items-center gap-2">
+            {view?.run_twice_vote && <RunTwicePrompt view={view} viewAt={api.viewAt} onVote={api.voteRunTwice} />}
             <AnimatePresence>
-              {!myTurn && inHand && view && (
+              {!myTurn && inHand && view && !view.run_twice_vote && (
                 <PreActions key="pre" view={view} choice={preChoice} onChoose={setPreChoice} />
               )}
               {myTurn && view && (
@@ -281,6 +287,8 @@ function Game({ roomId, name, onLeave }: { roomId: string; name: string; onLeave
                   view={view}
                   viewAt={api.viewAt}
                   onAct={api.act}
+                  hint={api.hint}
+                  onHint={view.hints ? api.requestHint : undefined}
                 />
               )}
             </AnimatePresence>

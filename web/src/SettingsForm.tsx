@@ -93,10 +93,18 @@ export function SettingsForm({ value: s, onChange, minSeats = 2 }: Props) {
         />
         <Toggle
           label="Run it twice"
-          hint="When players are all in before the river, deal the rest twice and split the pot, if everyone all in agrees."
+          hint="When players are all in before the river, everyone left is asked. If all say yes (no answer counts as no), the rest is dealt twice and each run wins half the pot."
           checked={s.run_it_twice}
           onChange={(v) => set("run_it_twice", v)}
         />
+        {s.run_it_twice && (
+          <NumberField
+            label="Time to answer run it twice (s)"
+            value={s.run_twice_vote_s}
+            error={errors.run_twice_vote_s}
+            onChange={(v) => set("run_twice_vote_s", v)}
+          />
+        )}
         <Toggle
           label="Straddle"
           hint={`The player after the big blind posts ${2 * bb} and acts last before the flop. Needs 3 or more players.`}
@@ -273,6 +281,12 @@ export function SettingsForm({ value: s, onChange, minSeats = 2 }: Props) {
           onChange={(v) => set("show_bot_thinking", v)}
         />
         <Toggle
+          label="Coach hints for everyone"
+          hint="Anyone can ask the coach what to do on their turn. Off: hints only work when you're the only person seated."
+          checked={s.allow_hints}
+          onChange={(v) => set("allow_hints", v)}
+        />
+        <Toggle
           label="Reveal bots"
           hint="Mark which seats are bots. Off: spot them yourself."
           checked={s.reveal_bots}
@@ -293,8 +307,43 @@ export function SettingsForm({ value: s, onChange, minSeats = 2 }: Props) {
         <p className="text-sm text-muted-foreground">
           The time bank is used once the action clock runs out, and lasts the whole session.
         </p>
+        <Section title="Pace" hint="Breathing room so everyone can follow the action.">
+          <PaceSlider
+            label="After a showdown"
+            hint="Time to see who had what before the next hand."
+            value={s.showdown_pause_s}
+            max={15}
+            onChange={(v) => set("showdown_pause_s", v)}
+          />
+          <PaceSlider
+            label="Between other hands"
+            value={s.hand_pause_s}
+            max={10}
+            onChange={(v) => set("hand_pause_s", v)}
+          />
+          <PaceSlider
+            label="Before each street"
+            hint="A beat before the flop, turn and river. All-in runouts come a street at a time."
+            value={s.street_pause_s}
+            max={5}
+            onChange={(v) => set("street_pause_s", v)}
+          />
+        </Section>
       </TabsContent>
     </Tabs>
+  );
+}
+
+function PaceSlider(props: { label: string; hint?: string; value: number; max: number; onChange: (v: number) => void }) {
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between text-sm">
+        <span>{props.label}</span>
+        <span className="tabular-nums text-muted-foreground">{props.value}s</span>
+      </div>
+      <Slider min={0} max={props.max} step={0.5} value={[props.value]} onValueChange={([v]) => props.onChange(v)} aria-label={props.label} />
+      {props.hint && <p className="text-xs text-muted-foreground">{props.hint}</p>}
+    </div>
   );
 }
 

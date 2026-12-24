@@ -20,7 +20,7 @@ CARD = re.compile(r'"([2-9TJQKA][cdhs])"')
 
 
 def fast_manager(**options) -> RoomManager:
-    defaults = dict(bot_think_range=(0.0, 0.0), pause_between_hands_s=0.0, bot_sims=30, clock_scale=0.01)
+    defaults = dict(bot_think_range=(0.0, 0.0), pause_scale=0.0, bot_sims=30, clock_scale=0.01)
     return RoomManager(rng=random.Random(1), new_id=lambda: "r1", **(defaults | options))
 
 
@@ -598,7 +598,7 @@ def test_coach_notes_go_only_to_the_player_who_asked():
 
 def test_showing_cards_between_hands():
     async def scenario():
-        manager = fast_manager(pause_between_hands_s=5.0)
+        manager = fast_manager(pause_scale=1.0)
         room = await manager.create(RoomSettings(), 1)
         client = Client()
         host = await room.join("Host", client.send, host_token=room.host_token)
@@ -627,8 +627,6 @@ def test_host_calls_a_bomb_pot_for_the_next_hand():
             room.require_host(ana)
         await room.call_bomb_pot()
         assert client.latest("room")["bomb_next"] is True
-        room.set_run_twice(ana, False)
-        assert room.game.seats[3].run_twice is False
         await room.start()
         await asyncio.gather(autoplay(room, host, client, 2), autoplay(room, ana, ana_client, 2))
         states = [m for m in client.seen if m["type"] == "state" and m["hand_id"]]
@@ -663,3 +661,100 @@ def test_a_bot_shows_its_seven_deuce_to_collect():
         await manager.close_all()
 
     asyncio.run(scenario())
+
+
+def test_hints_for_practice_and_when_the_host_allows_them():
+    async def scenario():
+        manager, room, host, client = await host_room(bots=2)
+        await room.start()
+        await wait_for_turn(room, 0)
+        assert client.latest("state")["hints"] is True  # just me and bots: practice
+        await room.handle_hint(host)
+        hint = await client.next("hint")
+        assert hint["coach"]["top"] in ("fold", "check", "call", "bet/raise") and hint["coach"]["mix"]
+        assert hint["hand_id"] == room.game.view_for_seat(0).hand_id
+        await room.handle_action(host, ActionKind.FOLD if ActionKind.FOLD in room._turn.view.legal_actions else ActionKind.CHECK, 0)
+        with pytest.raises(RoomError, match="own turn"):
+            await room.handle_hint(host)
+        await room.pause()
+        ana, ana_client = await guest(room, "Ana", 3)  # another person sits: hints are off
+        assert room.hints_allowed(ana) is False and room.hints_allowed(host) is False
+        with pytest.raises(RoomError, match="hints are off"):
+            await room.handle_hint(ana)
+        room.settings.allow_hints = True
+        assert room.hints_allowed(ana) is True
+        spectator, _ = await guest(room, "Watcher")
+        assert room.hints_allowed(spectator) is False
+        await manager.close_all()
+
+    run(scenario())
+
+
+async def shove_and_vote(room, player, client, answer):
+    """Go all in (or call it), and answer the run-it-twice question if asked (answer None: stay silent)."""
+    inbox = client.reader()
+    voted = False
+    while True:
+        msg = await inbox.next()
+        if msg["type"] in ("runouts", "hand_result"):
+            if msg["type"] == "runouts":
+                return msg | {"hand_id": room.game.hand_count}
+            continue
+        if msg["type"] != "state":
+            continue
+        vote = msg["run_twice_vote"]
+        if vote and player.seat in vote["asked"] and not voted and answer is not None:
+            voted = True
+            await room.handle_run_twice_vote(player, answer)
+        if msg["to_act"] == player.seat and room._turn and room._turn.seat == player.seat:
+            kind = ActionKind.ALL_IN if ActionKind.ALL_IN in room._turn.view.legal_actions else ActionKind.CALL
+            await room.handle_action(player, kind, 0)
+
+
+def test_run_it_twice_asks_the_players():
+    async def scenario():
+        manager, room, host, client = await host_room(bots=0, run_it_twice=True)
+        ana, ana_client = await guest(room, "Ana", 3)
+        await room.start()
+        mine, hers = await asyncio.gather(shove_and_vote(room, host, client, True), shove_and_vote(room, ana, ana_client, True))
+        assert mine == hers and mine["twice"] is True and mine["declined"] == []
+        result = await client.next("hand_result", lambda m: m["hand_id"] == mine["hand_id"])
+        assert len(result["boards"]) == 2
+        with pytest.raises(RoomError, match="nobody is asking"):
+            await room.handle_run_twice_vote(host, True)
+        await manager.close_all()
+
+    run(scenario())
+
+
+def test_silence_or_a_no_runs_it_once():
+    async def scenario():
+        manager, room, host, client = await host_room(bots=0, run_it_twice=True)
+        ana, ana_client = await guest(room, "Ana", 3)
+        await room.start()
+        mine, _ = await asyncio.gather(shove_and_vote(room, host, client, True), shove_and_vote(room, ana, ana_client, None))
+        assert mine["twice"] is False and mine["declined"] == ["Ana"]
+        result = await client.next("hand_result", lambda m: m["hand_id"] == mine["hand_id"])
+        assert len(result["boards"]) == 1
+        await manager.close_all()
+
+    run(scenario())
+
+
+def test_sit_back_down_with_the_chips_you_stood_up_with():
+    async def scenario():
+        manager, room, host, client = await host_room(bots=1)
+        room.game.set_stack(0, 1234)
+        await room.stand(host)
+        assert host.left_with == 1234
+        assert (await client.next("state", lambda m: m["left_with"] == 1234))["my_seat"] is None
+        with pytest.raises(RoomError):
+            await room.sit(host, 0, 5000)  # outside the buy-in range
+        await room.sit(host, 0, 1234)  # what you left with: allowed though the range is 2000
+        assert room.game.seats[0].stack == 1234 and host.left_with is None
+        await room.stand(host)
+        await room.sit(host, 0, 2000)  # or reset to a fresh buy-in
+        assert room.game.seats[0].stack == 2000
+        await manager.close_all()
+
+    run(scenario())

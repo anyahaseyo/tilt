@@ -58,11 +58,17 @@ class Coach(_Message):
     on: bool
 
 
-class RunTwice(_Message):
-    """Whether I agree to run it twice when I'm all in (the room must allow it)."""
+class Hint(_Message):
+    """On my turn: what would the coach do here?"""
 
-    type: Literal["run_twice"]
-    on: bool
+    type: Literal["hint"]
+
+
+class RunTwiceVote(_Message):
+    """My answer when the table asks whether to run it twice."""
+
+    type: Literal["run_twice_vote"]
+    yes: bool
 
 
 # ---- host only ----
@@ -82,6 +88,7 @@ class SettingsChanges(_Message):
     time_bank_s: Annotated[int, Field(ge=0, le=3600)] | None = None
     allow_rebuy: bool | None = None
     run_it_twice: bool | None = None
+    run_twice_vote_s: int | None = None
     bomb_pot_every_n: Annotated[int, Field(ge=0, le=100)] | None = None
     bomb_pot_bb: Annotated[int, Field(ge=1, le=5)] | None = None
     bomb_pot_double_board: bool | None = None
@@ -97,6 +104,10 @@ class SettingsChanges(_Message):
     reveal_bots: bool | None = None
     rabbit_hunting: bool | None = None
     show_bot_thinking: bool | None = None
+    showdown_pause_s: float | None = None
+    hand_pause_s: float | None = None
+    street_pause_s: float | None = None
+    allow_hints: bool | None = None
     min_buy_in: Annotated[int, Field(ge=0, le=10**9)] | None = None
     max_buy_in: Annotated[int, Field(ge=0, le=10**9)] | None = None
 
@@ -159,7 +170,7 @@ class Start(_Message):
 HOST_ONLY = (UpdateSettings, AddBot, RemoveBot, Kick, SetStack, Approve, Deny, BombPot, Pause, Resume, Start)
 
 ClientMessage = Annotated[
-    Join | Sit | Stand | ActionMessage | Rebuy | Show | Coach | RunTwice
+    Join | Sit | Stand | ActionMessage | Rebuy | Show | Coach | Hint | RunTwiceVote
     | UpdateSettings | AddBot | RemoveBot | Kick | SetStack | Approve | Deny | BombPot | Pause | Resume | Start,
     Field(discriminator="type"),
 ]

@@ -17,6 +17,9 @@ def test_defaults_match_spec():
 @pytest.mark.parametrize(
     "changes",
     [
+        {"showdown_pause_s": -1},
+        {"hand_pause_s": 31},
+        {"street_pause_s": 11},
         {"big_blind": 5},
         {"small_blind": 0},
         {"ante": -1},

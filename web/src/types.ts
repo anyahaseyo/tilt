@@ -73,6 +73,12 @@ export interface SeatView {
   side_payments: SidePayment[];
   /** Nit game: seats that haven't won a pot this round. */
   nit_holders: number[];
+  /** Live coach hints are available to me (practice, or the host allows them). */
+  hints?: boolean;
+  /** The table is asking the players in an all-in hand whether to run it twice. */
+  run_twice_vote?: { asked: number[]; answered: number[]; left_s: number } | null;
+  /** Chips I stood up with: I may sit back down with them instead of a fresh buy-in. */
+  left_with?: number | null;
   /** Firetruck: pots won in a row, by seat. */
   win_streaks: Record<string, number>;
   clock: Clock | null;
@@ -117,14 +123,19 @@ export interface RoomSettings {
   max_buy_in: number;
   max_seats: number;
   action_time_s: number;
+  showdown_pause_s: number;
+  hand_pause_s: number;
+  street_pause_s: number;
   time_bank_s: number;
   allow_rebuy: boolean;
   rabbit_hunting: boolean;
   seat_approval: boolean;
   reveal_bots: boolean;
   show_bot_thinking: boolean;
+  allow_hints: boolean;
   straddle: boolean;
   run_it_twice: boolean;
+  run_twice_vote_s: number;
   bomb_pot_every_n: number;
   bomb_pot_bb: number;
   bomb_pot_double_board: boolean;
@@ -253,6 +264,8 @@ export type ServerMessage =
   | ({ type: "insights" } & Insights)
   | ({ type: "coach" } & CoachNotes)
   | ({ type: "ledger" } & Ledger)
+  | ({ type: "hint" } & Hint)
+  | { type: "runouts"; twice: boolean; declined: string[] }
   | { type: "error"; code: string; message: string };
 
 export type MoveGroup = "fold" | "check" | "call" | "bet/raise";
@@ -275,6 +288,18 @@ export interface CoachNote {
     pot_odds_pct?: number;
   };
   agrees: boolean;
+  /** My share of the pot against the hands opponents showed down, from this point on. */
+  hindsight_pct?: number;
+}
+
+/** A live hint: what the coach would do at the decision I'm facing now. */
+export interface Hint {
+  hand_id: number;
+  /** Actions in the hand when it was asked: the hint is for this decision only. */
+  actions: number;
+  street: Street;
+  to_call: number;
+  coach: CoachNote["coach"];
 }
 
 export interface CoachNotes {

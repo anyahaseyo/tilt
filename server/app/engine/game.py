@@ -135,6 +135,14 @@ class Game:
         self.seats: dict[int, TableSeat] = {}
         self.button: int | None = None
         self.hand_count = 0
+        # Stop before dealing each street (the room pauses there): street_pending is
+        # True until deal_next_street(). All-in runouts then come a street at a time.
+        self.step_streets = False
+        self._street_pending = False
+        # Ask before running it twice: the hand waits (runout_voters) until decide_runouts().
+        # Off, each seat's standing choice (set_run_twice) answers at once.
+        self.ask_runouts = False
+        self._runout_voters: tuple[int, ...] = ()
         self._hand: _Hand | None = None
         self._last_hand: _Hand | None = None  # shown as "complete" until the next deal
         self.last_result: HandResult | None = None
@@ -227,6 +235,39 @@ class Game:
     @property
     def hand_in_progress(self) -> bool:
         return self._hand is not None
+
+    @property
+    def runout_voters(self) -> tuple[int, ...]:
+        """Everyone is all in (or covered) and run it twice is possible: these seats choose."""
+        return self._runout_voters
+
+    def decide_runouts(self, votes: dict[int, bool]) -> bool:
+        """Run it twice only if every voter said yes. Returns whether it runs twice."""
+        hand = self._hand
+        if hand is None or not self._runout_voters:
+            raise IllegalAction("no run it twice choice is waiting")
+        twice = all(votes.get(seat, False) for seat in self._runout_voters)
+        self._runout_voters = ()
+        self._select_runouts(hand, 2 if twice else 1)
+        self._advance()
+        return twice
+
+    def _select_runouts(self, hand: "_Hand", count: int) -> None:
+        state = hand.state
+        while state.can_select_runout_count():
+            # Leave player_index out: pokerkit 0.6 passes it on as the runout count.
+            state.select_runout_count(count)
+
+    @property
+    def street_pending(self) -> bool:
+        """Betting on this street is over and the next street's cards wait to be dealt."""
+        return self._street_pending
+
+    def deal_next_street(self) -> None:
+        """Deal the waiting street; the hand goes on (or stops before the next one)."""
+        if not self._street_pending:
+            raise IllegalAction("no street is waiting to be dealt")
+        self._advance(deal=True)
 
     @property
     def to_act(self) -> int | None:
@@ -527,27 +568,40 @@ class Game:
             if straddle and state.street_index == 0 and max(state.bets) == straddle:
                 lo = min(2 * straddle, hi)  # the straddle is the big blind: raise at least its size
             kinds.append(ActionKind.RAISE if max(state.bets) else ActionKind.BET)
-            kinds.append(ActionKind.ALL_IN)
+            # Only when the biggest raise is the whole stack: in pot limit it's usually the pot.
+            if hi >= stack + state.bets[state.actor_index]:
+                kinds.append(ActionKind.ALL_IN)
         elif to_call and to_call >= stack:
             kinds.append(ActionKind.ALL_IN)
         return _Legal(tuple(kinds), to_call, lo, hi)
 
-    def _advance(self) -> None:
-        """Deal any board cards pokerkit is waiting for, and finish the hand if it is over."""
+    def _advance(self, deal: bool = False) -> None:
+        """Deal any board cards pokerkit is waiting for, and finish the hand if it is over.
+        With step_streets, stop before each street unless `deal` allows one."""
         hand = self._hand
         assert hand is not None
         state = hand.state
+        self._street_pending = False
         while state.status and state.actor_index is None:
             if state.can_select_runout_count():
-                # Two runouts only if every all-in player agrees and the deck can deal them.
-                seat = hand.order[next(iter(state.runout_count_selector_indices))]
-                count = 2 if self.seats[seat].run_twice and self._room_for_second_runout(hand) else 1
-                # Leave player_index out: pokerkit 0.6 passes it on as the runout count.
-                state.select_runout_count(count)
+                # Two runouts only if every player left agrees and the deck can deal them.
+                voters = tuple(hand.order[i] for i in state.runout_count_selector_indices)
+                if not self._room_for_second_runout(hand):
+                    self._select_runouts(hand, 1)
+                elif self.ask_runouts:
+                    self._runout_voters = voters
+                    return
+                else:
+                    twice = all(self.seats[s].run_twice for s in voters)
+                    self._select_runouts(hand, 2 if twice else 1)
             elif state.can_burn_card():
                 hand.deck.burn()
                 state.burn_card("??")
             elif state.can_deal_board():
+                if self.step_streets and not deal:
+                    self._street_pending = True
+                    return
+                deal = False  # one street per allowance
                 n = state.street.board_dealing_count
                 state.deal_board("".join(hand.deck.board(n)))
             else:

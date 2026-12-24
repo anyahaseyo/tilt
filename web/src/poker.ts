@@ -37,6 +37,14 @@ export function potSizedRaise(view: SeatView, fraction: number): number {
   return clamp(target, view.min_raise ?? 0, view.max_raise ?? 0);
 }
 
+const RANK_ORDER = "AKQJT98765432";
+const SUIT_ORDER = "shdc";
+
+/** Hole cards from highest to lowest (ace high); same ranks by suit, so the order is stable. */
+export function sortCards(cards: readonly string[]): string[] {
+  return [...cards].sort((a, b) => RANK_ORDER.indexOf(a[0]) - RANK_ORDER.indexOf(b[0]) || SUIT_ORDER.indexOf(a[1]) - SUIT_ORDER.indexOf(b[1]));
+}
+
 export function clamp(x: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, x));
 }

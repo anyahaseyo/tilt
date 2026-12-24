@@ -1,4 +1,4 @@
-import { Eye, Timer } from "lucide-react";
+import { Eye, GraduationCap, Lightbulb, Timer } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -7,8 +7,8 @@ import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
 import { Card } from "./Card";
 import { useCountdown } from "./useCountdown";
-import { clamp, potSizedRaise } from "./poker";
-import type { ActionKind, SeatView } from "./types";
+import { clamp, potSizedRaise, sortCards } from "./poker";
+import type { ActionKind, Hint, SeatView } from "./types";
 import { useChips } from "./display";
 import { typingInField } from "./turn";
 
@@ -20,7 +20,21 @@ const QUICK_SIZES: [string, number][] = [
 ];
 
 /** Shown only when it is my turn. Keyed by hand and street so the amount resets. */
-export function ActionBar({ view, viewAt, onAct }: { view: SeatView; viewAt: number; onAct: (kind: ActionKind, amount?: number) => void }) {
+export function ActionBar({
+  view,
+  viewAt,
+  onAct,
+  hint = null,
+  onHint,
+}: {
+  view: SeatView;
+  viewAt: number;
+  onAct: (kind: ActionKind, amount?: number) => void;
+  /** The latest hint; shown only if it's for this decision. */
+  hint?: Hint | null;
+  /** Ask for a hint (absent when hints are off at this table). */
+  onHint?: () => void;
+}) {
   const chips = useChips();
   const legal = new Set(view.legal_actions);
   const lo = view.min_raise ?? 0;
@@ -31,6 +45,13 @@ export function ActionBar({ view, viewAt, onAct }: { view: SeatView; viewAt: num
   const sized = clamp(amount, lo, hi);
   const step = Math.max(1, Math.round(view.big_blind / 2));
   const left = useCountdown(view.clock, viewAt);
+  const [asked, setAsked] = useState(false);
+  const current = hint && hint.hand_id === view.hand_id && hint.actions === view.action_log_this_hand.length ? hint : null;
+  const askHint = () => {
+    if (!onHint || current) return;
+    setAsked(true);
+    onHint();
+  };
 
   // Keyboard: F fold, C check/call, R bet/raise the chosen size, 1–4 pick a size, Shift+A all in.
   useEffect(() => {
@@ -42,15 +63,16 @@ export function ActionBar({ view, viewAt, onAct }: { view: SeatView; viewAt: num
       if (key === "f" && has("fold")) onAct("fold");
       else if (key === "c" && has("check")) onAct("check");
       else if (key === "c" && has("call")) onAct("call");
-      else if ((key === "r" || key === "b") && canSize && sized < hi) onAct(sizeKind, sized);
+      else if ((key === "r" || key === "b") && canSize && (sized < hi || !has("all_in"))) onAct(sizeKind, sized);
       else if (key === "a" && e.shiftKey && has("all_in")) onAct("all_in");
+      else if (key === "h" && onHint) askHint();
       else if (canSize && lo < hi && "1234".includes(key) && key !== "") setAmount(potSizedRaise(view, QUICK_SIZES[Number(key) - 1][1]));
       else handled = false;
       if (handled) e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, onAct, canSize, sized, hi, lo, sizeKind]);
+  });
 
   return (
     <motion.div
@@ -60,6 +82,11 @@ export function ActionBar({ view, viewAt, onAct }: { view: SeatView; viewAt: num
       role="group"
       aria-label="your action"
     >
+      {current ? (
+        <HintCard hint={current} canSize={canSize && lo < hi} onSize={(v) => setAmount(clamp(v, lo, hi))} />
+      ) : (
+        asked && onHint && <p className="text-center text-xs text-muted-foreground">The coach is thinking…</p>
+      )}
       {canSize && lo < hi && (
         <div className="flex items-center gap-2">
           {QUICK_SIZES.map(([label, fraction], i) => (
@@ -117,7 +144,7 @@ export function ActionBar({ view, viewAt, onAct }: { view: SeatView; viewAt: num
               Call {chips(view.to_call)}
             </Button>
           )}
-          {canSize && sized < hi && (
+          {canSize && (sized < hi || !legal.has("all_in")) && (
             <Button size="lg" onClick={() => onAct(sizeKind, sized)}>
               {sizeKind === "raise" ? "Raise to" : "Bet"} {chips(sized)}
             </Button>
@@ -129,9 +156,53 @@ export function ActionBar({ view, viewAt, onAct }: { view: SeatView; viewAt: num
           )}
         </div>
       </div>
-      <p className="hidden text-center text-[10px] text-muted-foreground sm:block">
-        Keys: F fold · C check/call · R {sizeKind} · 1–4 size · Shift+A all in
-      </p>
+      <div className="flex items-center justify-center gap-3">
+        <p className="hidden text-center text-[10px] text-muted-foreground sm:block">
+          Keys: F fold · C check/call · R {sizeKind} · 1–4 size · Shift+A all in{onHint && " · H hint"}
+        </p>
+        {onHint && !current && (
+          <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={askHint} disabled={asked}>
+            <Lightbulb className="size-3.5" /> Hint
+          </Button>
+        )}
+      </div>
+    </motion.div>
+  );
+}
+
+const HINT_MOVE: Record<string, string> = { fold: "Fold", check: "Check", call: "Call", "bet/raise": "Bet or raise" };
+
+/** The coach's pick for the decision I'm facing, with its reasoning and how sure it is. */
+function HintCard({ hint, canSize, onSize }: { hint: Hint; canSize: boolean; onSize: (amount: number) => void }) {
+  const chips = useChips();
+  const c = hint.coach;
+  const share = Math.round((c.mix[c.top] ?? 0) * 100);
+  const move =
+    c.top === "bet/raise" && c.size ? `${hint.to_call ? "Raise to" : "Bet"} about ${chips(c.size)}` : c.top === "call" ? `Call ${chips(hint.to_call)}` : HINT_MOVE[c.top];
+  const others = Object.entries(c.mix).filter(([m]) => m !== c.top);
+  return (
+    <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} className="space-y-1 rounded-xl border border-gold/40 bg-gold/10 p-2.5 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <GraduationCap className="size-4 text-gold" />
+        <span>
+          Coach: <span className="font-semibold">{move}</span>
+        </span>
+        <span className="text-xs text-muted-foreground">
+          {share}% of the time{others.length > 0 && `, else ${others.map(([m, s]) => `${m} ${Math.round((s ?? 0) * 100)}%`).join(", ")}`}
+        </span>
+        {canSize && c.top === "bet/raise" && c.size && (
+          <Button size="sm" variant="secondary" className="ml-auto h-6 px-2 text-xs" onClick={() => onSize(c.size!)}>
+            Use this size
+          </Button>
+        )}
+      </div>
+      {c.reason && <p className="text-xs text-muted-foreground">{c.reason.replace(/\bits\b/g, "a solid")}</p>}
+      {(c.equity_pct !== undefined || c.pot_odds_pct !== undefined) && (
+        <p className="text-xs text-muted-foreground">
+          {c.equity_pct !== undefined && `Win chance about ${c.equity_pct}%`}
+          {c.pot_odds_pct !== undefined && ` · you need ${c.pot_odds_pct}% to call`}
+        </p>
+      )}
     </motion.div>
   );
 }
@@ -187,21 +258,23 @@ export function MyHand({
   const bounty = (view.side_payments ?? []).filter((p) => p.game === "seven_deuce" && p.payee === view.my_seat);
   const claim = over && sevenDeuce && won && ranks === "27" && canShow && !bounty.length;
   const chipsFmt = (n: number) => n.toLocaleString();
+  const cards = sortCards(view.my_hole_cards);
+  const big = cards.length <= 4; // five or six cards stay a size down so they fit
   return (
-    <div className="flex items-end gap-3">
+    <div className="flex items-end justify-center gap-3">
       <div className={cn("flex -space-x-2", folded && !whatIf && "opacity-50")}>
-        {view.my_hole_cards.map((c, i) => {
+        {cards.map((c, i) => {
           const card = (
             <Card
               card={c}
-              size="lg"
+              size={big ? "xl" : "lg"}
               delay={i * 0.08}
               dim={folded && !(whatIf && whatIfCards.has(c))}
               glow={(view.board.length >= 3 && inBest.has(c) && !folded) || (whatIf !== null && whatIfCards.has(c)) || shown.has(c)}
             />
           );
           return (
-            <div key={`${view.hand_id}-${c}`} className="relative" style={{ rotate: `${(i - (view.my_hole_cards.length - 1) / 2) * 5}deg` }}>
+            <div key={`${view.hand_id}-${c}`} className="relative" style={{ rotate: `${(i - (cards.length - 1) / 2) * 5}deg` }}>
               {shown.has(c) && (
                 <span className="absolute -top-2 left-1/2 z-10 -translate-x-1/2 rounded-full bg-gold px-1.5 text-[9px] font-bold uppercase text-zinc-900">
                   shown
